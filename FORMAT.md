@@ -57,7 +57,7 @@ Use `format: 'markdown'` for a root-level file on the default branch.
 
 ## Rattle goal crates
 
-Use `format: 'rattle'` for [Rattle's native convention](https://github.com/disturbing/rattle/blob/main/skills/goals/SKILL.md).
+Use `format: 'rattle'` for [Rattle's native convention](https://github.com/disturbing/Rattled/blob/main/skills/goals/SKILL.md).
 Each directory under `rattle/goals/` represents a goal. Its `BUILD.bazel`
 has one literal list on a line starting with `unproved`, for example
 
@@ -80,4 +80,4 @@ completion percentage. Goals sort by directory name.
 The versioned public object has `version` (1), `repo`, `format`, `ref` (`HEAD`
 or a configured preview branch), `sha`, `indexedAt` (UTC ISO 8601) and `goals`.
 Every goal has `id`, `title`, `status` and `tasks`. Fields `group` and `stage` are optional. Each task has `title` and
-a boolean `done`. See [the current snapshot](https://roadmap.rattled.dev/disturbing/rattle.json).
+a boolean `done`. See [the current snapshot](https://roadmap.rattled.dev/disturbing/Rattled.json).

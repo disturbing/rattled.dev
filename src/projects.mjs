@@ -1,7 +1,9 @@
 // Only reviewed public repositories are indexed. Never accept a source URL from an HTTP request.
 export const projects = [
   {
-    repo: 'disturbing/rattle', format: 'rattle',
+    repo: 'disturbing/Rattled', format: 'rattle',
+    // Keep old embeds and the last good snapshot available across the rename.
+    storageKey: 'disturbing/rattle', aliases: ['disturbing/rattle', 'disturbing/rattled'],
     // Display categories only. Open parts always come from the upstream BUILD.bazel.
     groups: {
       arm64_branches: 'Targets', windows: 'Targets',
