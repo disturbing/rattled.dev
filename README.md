@@ -5,21 +5,23 @@
 Turn a public GitHub project's goals into a cached SVG for its README.
 [Browse projects](https://roadmap.rattled.dev) · [File format](FORMAT.md) · [Costs and limits](COSTS.md)
 
-[![Rattle project roadmap](https://roadmap.rattled.dev/disturbing/rattle.svg)](https://roadmap.rattled.dev/disturbing/rattle)
+[![Rattled project roadmap](https://roadmap.rattled.dev/disturbing/Rattled.svg)](https://roadmap.rattled.dev/disturbing/Rattled)
 
 ## Embed a roadmap
 
 Choose a project and click **Copy Markdown** or paste this example.
 
 ```md
-[![Rattle roadmap](https://roadmap.rattled.dev/disturbing/rattle.svg)](https://roadmap.rattled.dev/disturbing/rattle)
+[![Rattled roadmap](https://roadmap.rattled.dev/disturbing/Rattled.svg)](https://roadmap.rattled.dev/disturbing/Rattled)
 ```
 
 | Path | Result |
 | --- | --- |
-| [/{owner}/{repo}](https://roadmap.rattled.dev/disturbing/rattle) | Project page, task links and embed code |
-| [/{owner}/{repo}.svg](https://roadmap.rattled.dev/disturbing/rattle.svg) | A snapshot of up to 12 goals |
-| [/{owner}/{repo}.json](https://roadmap.rattled.dev/disturbing/rattle.json) | Full index with commit SHA and UTC timestamp |
+| [/{owner}/{repo}](https://roadmap.rattled.dev/disturbing/Rattled) | Project page, task links and embed code |
+| [/{owner}/{repo}.svg](https://roadmap.rattled.dev/disturbing/Rattled.svg) | A snapshot of up to 12 goals |
+| [/{owner}/{repo}.json](https://roadmap.rattled.dev/disturbing/Rattled.json) | Full index with commit SHA and UTC timestamp |
+
+Existing embeds at `/disturbing/rattle` and `/disturbing/rattled` use the same snapshot as `/disturbing/Rattled`.
 
 ## Customize your image
 

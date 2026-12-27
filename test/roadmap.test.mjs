@@ -46,12 +46,12 @@ test('native goals accept literal lists with comments and reject computed or amb
 
 test('a single revision supplies all native goals regardless of directory order', async () => {
   const result = await snapshot(projects[0], now, mock({
-    '/repos/disturbing/rattle/commits/HEAD': sha,
-    ['/repos/disturbing/rattle/contents/rattle/goals?ref=' + sha]: JSON.stringify([
+    '/repos/disturbing/Rattled/commits/HEAD': sha,
+    ['/repos/disturbing/Rattled/contents/rattle/goals?ref=' + sha]: JSON.stringify([
       { type: 'dir', name: 'windows' }, { type: 'file', name: 'README.md' }, { type: 'dir', name: 'edit_cycle' },
     ]),
-    ['/disturbing/rattle/' + sha + '/rattle/goals/edit_cycle/BUILD.bazel']: 'unproved = ["latency", "traits"],',
-    ['/disturbing/rattle/' + sha + '/rattle/goals/windows/BUILD.bazel']: 'unproved = ["older"],',
+    ['/disturbing/Rattled/' + sha + '/rattle/goals/edit_cycle/BUILD.bazel']: 'unproved = ["latency", "traits"],',
+    ['/disturbing/Rattled/' + sha + '/rattle/goals/windows/BUILD.bazel']: 'unproved = ["older"],',
   }));
   assert.deepEqual(result.goals.map(g => g.title), ['Edit cycle', 'Windows']);
   assert.equal(summary(result), '2 goals  ·  3 open tasks');
@@ -164,4 +164,49 @@ test('a native area reports remaining work without inferring past completion', a
   assert.doesNotMatch(image, /%|goals done/);
   const hidden = await (await worker.fetch(new Request(url + '&tasks=0'), env)).text();
   assert.doesNotMatch(hidden, /open parts|open tasks/);
+});
+
+test('the renamed project can read old snapshots and refresh all embeds at once', async () => {
+  const current = 'disturbing/Rattled', old = 'disturbing/rattle';
+  const previous = {
+    version: 1, repo: old, format: 'rattle', ref: 'HEAD', sha, indexedAt: now().toISOString(),
+    goals: [rattle('windows', 'unproved = ["older"],')],
+  };
+  let cached = { data: previous, image: svg(previous) };
+  const keys = [];
+  const store = {
+    get(key) { keys.push(key); return cached; },
+    put(key, value) { keys.push(key); cached = JSON.parse(value); },
+  };
+  const call = path => worker.fetch(new Request('https://example.org/' + path), { SNAPSHOTS: store });
+  assert.equal((await call(old + '-other.svg')).status, 404);
+  assert.equal((await call(current + '/anything')).status, 404);
+  assert.deepEqual(keys, []);
+
+  async function checkRoutes(expected) {
+    for (const repo of [current, old, 'disturbing/rattled']) {
+      assert.deepEqual(await (await call(repo + '.json')).json(), expected);
+      assert.equal(await (await call(repo + '.svg')).text(), svg(expected));
+      const image = await (await call(repo + '.svg?view=progress')).text();
+      assert.ok(image.includes(current));
+      const page = await (await call(repo + '?group=1')).text();
+      assert.ok(page.includes('https://github.com/' + current + '/tree/' + expected.sha));
+      assert.ok(page.includes('/' + current + '.svg?group=1'));
+    }
+  }
+  await checkRoutes({ ...previous, repo: current });
+  assert.equal(cached.data.repo, old);
+  const route = '/repos/' + current + '/commits/HEAD';
+  await assert.rejects(refresh(store, projects[0], now, mock({ [route]: 301 })), /GitHub HTTP 301/);
+  assert.equal(cached.data, previous);
+  const next = await refresh(store, projects[0], now, mock({
+    [route]: branch,
+    ['/repos/' + current + '/contents/rattle/goals?ref=' + branch]: '[{"type":"dir","name":"windows"}]',
+    ['/' + current + '/' + branch + '/rattle/goals/windows/BUILD.bazel']: 'unproved = ["older", "extra"],',
+  }));
+  assert.equal(next.sha, branch);
+  assert.equal(next.repo, current);
+  assert.equal(next.goals[0].tasks.length, 2);
+  await checkRoutes(next);
+  assert.deepEqual([...new Set(keys)], [old]);
 });

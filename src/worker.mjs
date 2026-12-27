@@ -6,7 +6,7 @@ import { page, copy, css } from './page.mjs';
 export async function refresh(storage, project, now, request) {
   const data = await snapshot(project, now, request);
   const image = svg(data);
-  await storage.put(project.repo, JSON.stringify({ data, image }));
+  await storage.put(project.storageKey ?? project.repo, JSON.stringify({ data, image }));
   return data;
 }
 
@@ -42,17 +42,20 @@ async function serve(request, env) {
   if (pathname === '/style.css') return response(css, 'text/css');
   const path = pathname === '/' ? '/' + projects[0].repo : pathname;
   const ext = /\.(svg|json)$/.exec(path)?.[0] || '';
-  const project = projects.find(p => '/' + p.repo + ext === path);
+  const project = projects.find(p =>
+    [p.repo, ...(p.aliases ?? [])].some(repo => '/' + repo + ext === path));
   if (!project) return response('Unknown roadmap', 'text/plain', 404);
-  const cached = await env.SNAPSHOTS.get(project.repo, { type: 'json', cacheTtl: 300 });
+  const cached = await env.SNAPSHOTS.get(project.storageKey ?? project.repo, { type: 'json', cacheTtl: 300 });
   if (!cached) return response('Awaiting first successful index', 'text/plain', 503);
+  // A snapshot indexed before a rename still describes the same commit.
+  const data = cached.data.repo === project.repo ? cached.data : { ...cached.data, repo: project.repo };
   const prefs = options(searchParams);
   if (ext === '.svg') {
     const custom = prefs.view !== 'list' || prefs.grouped || prefs.hideDone || prefs.top || !prefs.tasks;
-    return response(custom ? svg(cached.data, prefs) : cached.image, 'image/svg+xml');
+    return response(custom || data !== cached.data ? svg(data, prefs) : cached.image, 'image/svg+xml');
   }
-  if (ext === '.json') return response(JSON.stringify(cached.data), 'application/json');
-  return response(page(cached.data, origin, prefs), 'text/html');
+  if (ext === '.json') return response(JSON.stringify(data), 'application/json');
+  return response(page(data, origin, prefs), 'text/html');
 }
 
 export default { fetch: serve, scheduled };
