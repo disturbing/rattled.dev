@@ -105,3 +105,63 @@ test('only configured GET and HEAD paths can access stored data, with escaped SV
   assert.doesNotMatch(html, /<status>/);
   assert.equal(await (await call(project.repo, 'HEAD')).text(), '');
 });
+
+const grouped = [
+  '## G-001: Read <files>', '- status: open', '- group: A & B', '- stage: later', '- [x] One', '- [ ] Two',
+  '## G-002: Verify', '- status: done', '- group: A & B',
+  '## G-003: Publish', '- status: active', '- group: Delivery',
+  '## G-004: Announce', '- status: open', '- stage: next', '- group: Delivery',
+].join('\n');
+
+async function view(query, source = grouped, ext = '.svg') {
+  const data = await snapshot(project, now, mock({ [head]: sha, [file]: source }));
+  const request = new Request('https://example.org/' + project.repo + ext + '?' + query);
+  return (await worker.fetch(request, { SNAPSHOTS: { get: () => ({ data, image: svg(data) }) } })).text();
+}
+
+test('area counters preserve full denominators and escape labels even when hiding completed rows', async () => {
+  const image = await view('view=progress&hideDone=1');
+  assert.match(image, /A &amp; B/);
+  assert.match(image, /1 \/ 2 goals done · 1\/2 tasks done/);
+  assert.match(image, />50%<\/text>/);
+  assert.match(image, /Showing 3 of 4 goals/);
+  assert.doesNotMatch(image, /Verify|<files>/);
+  assert.throws(() => markdown(grouped.replace('later', 'unplanned')));
+  assert.throws(() => markdown(grouped.replace('- group: Delivery', '- group: A\n- group: B')));
+});
+
+test('timeline uses explicit status and stage, with checkbox counters optional', async () => {
+  const line = await view('view=timeline&tasks=0');
+  assert.match(line, />Done<.*>Verify<.*>Now<.*>Publish<.*>Next<.*>Announce<.*>Later<.*>Read &lt;files&gt;</s);
+  assert.doesNotMatch(line, /tasks? done|open tasks?/);
+  const list = await view('group=1');
+  assert.match(list, /A &amp; B<.*>Read &lt;files&gt;<.*1\/2 tasks done.*>Verify<.*>Delivery</s);
+});
+
+test('the first ten matching goals are selected before grouping and the embed round-trips', async () => {
+  const source = Array.from({ length: 13 }, (_, i) =>
+    '## G-' + i + ': Item ' + i + '\n- group: Area ' + (i % 2) + '\n- status: ' + (i === 0 ? 'done' : 'open')).join('\n');
+  const query = 'group=1&top=10&hideDone=1';
+  const image = await view(query, source);
+  assert.match(image, /Showing 10 of 13 goals/);
+  assert.match(image, />Item 10</);
+  assert.doesNotMatch(image, />Item (0|11|12)</);
+  const html = await view(query, source, '');
+  assert.match(html, /name="top" checked/);
+  assert.match(html, /\.svg\?group=1&amp;top=10&amp;hideDone=1/);
+  assert.match(html, /rattle-cloudflare\?group=1&amp;top=10&amp;hideDone=1\)/);
+});
+
+test('a native area reports remaining work without inferring past completion', async () => {
+  const data = {
+    repo: projects[0].repo, format: 'rattle', sha, indexedAt: now().toISOString(),
+    goals: [rattle('windows', 'unproved = ["older"],'), rattle('mac', 'unproved = ["installer"],')],
+  };
+  const env = { SNAPSHOTS: { get: () => ({ data, image: svg(data) }) } };
+  const url = 'https://example.org/' + data.repo + '.svg?view=progress';
+  const image = await (await worker.fetch(new Request(url), env)).text();
+  assert.match(image, /2 open parts/);
+  assert.doesNotMatch(image, /%|goals done/);
+  const hidden = await (await worker.fetch(new Request(url + '&tasks=0'), env)).text();
+  assert.doesNotMatch(hidden, /open parts|open tasks/);
+});

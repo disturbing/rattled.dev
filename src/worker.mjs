@@ -1,6 +1,6 @@
 import { snapshot } from './github.mjs';
 import { projects } from './projects.mjs';
-import { svg } from './render.mjs';
+import { svg, options } from './render.mjs';
 import { page, copy, css } from './page.mjs';
 
 export async function refresh(storage, project, now, request) {
@@ -25,7 +25,7 @@ async function scheduled(event, env) {
 }
 
 async function serve(request, env) {
-  const { pathname, origin } = new URL(request.url);
+  const { pathname, origin, searchParams } = new URL(request.url);
   const response = (text, mime = 'text/plain', status = 200) => new Response(request.method === 'HEAD' ? null : text, {
     status,
     headers: {
@@ -46,9 +46,13 @@ async function serve(request, env) {
   if (!project) return response('Unknown roadmap', 'text/plain', 404);
   const cached = await env.SNAPSHOTS.get(project.repo, { type: 'json', cacheTtl: 300 });
   if (!cached) return response('Awaiting first successful index', 'text/plain', 503);
-  if (ext === '.svg') return response(cached.image, 'image/svg+xml');
+  const prefs = options(searchParams);
+  if (ext === '.svg') {
+    const custom = prefs.view !== 'list' || prefs.grouped || prefs.hideDone || prefs.top || !prefs.tasks;
+    return response(custom ? svg(cached.data, prefs) : cached.image, 'image/svg+xml');
+  }
   if (ext === '.json') return response(JSON.stringify(cached.data), 'application/json');
-  return response(page(cached.data, origin), 'text/html');
+  return response(page(cached.data, origin, prefs), 'text/html');
 }
 
 export default { fetch: serve, scheduled };

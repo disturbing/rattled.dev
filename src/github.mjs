@@ -47,7 +47,9 @@ export async function snapshot(project, now, request = fetch) {
     goals = [];
     for (const id of crates) {
       const build = await get(raw + '/' + sha + '/rattle/goals/' + id + '/BUILD.bazel');
-      goals.push(rattle(id, build));
+      const goal = rattle(id, build);
+      if (Object.hasOwn(project.groups ?? {}, id)) goal.group = project.groups[id];
+      goals.push(goal);
     }
   } else throw Error('Unknown format');
   return { version: 1, repo, format, sha, ref, indexedAt: now().toISOString(), goals };

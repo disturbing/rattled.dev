@@ -1,15 +1,24 @@
 import { projects } from './projects.mjs';
-import { escape, summary } from './render.mjs';
+import { escape, summary, options } from './render.mjs';
 
 const source = 'https://github.com/disturbing/rattled.dev';
 
-export function page(data, origin) {
+export function page(data, origin, prefs = options()) {
   const { repo, ref, sha, format, goals } = data;
   const base = origin + '/' + repo;
   const github = 'https://github.com/' + repo;
   const tree = github + '/tree/' + sha;
   const native = format === 'rattle';
-  const markdown = `[![${repo} roadmap](${base}.svg)](${base})`;
+  const query = new URLSearchParams();
+  if (prefs.view !== 'list') query.set('view', prefs.view);
+  if (prefs.grouped && prefs.view !== 'progress') query.set('group', '1');
+  if (prefs.top) query.set('top', '10');
+  if (prefs.hideDone) query.set('hideDone', '1');
+  if (!prefs.tasks) query.set('tasks', '0');
+  const suffix = query.size ? '?' + query : '';
+  const image = escape('/' + repo + '.svg' + suffix);
+  const markdown = `[![${repo} roadmap](${base}.svg${suffix})](${base}${suffix})`;
+  const checked = on => on ? 'checked' : '';
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${repo} · Rattled roadmaps</title>
@@ -19,19 +28,32 @@ export function page(data, origin) {
 <div class="intro"><h1>Project roadmaps</h1><p>Follow open goals on GitHub or add a live image to your README.</p></div>
 <nav aria-label="Projects">${projects.map(p => `<a href="/${p.repo}" ${p.repo === repo ? 'aria-current="page"' : ''}>${p.repo.split('/')[1]}</a>`).join('')}</nav>
 <section class="grid">
-  <a class="preview" href="/${repo}.svg"><img alt="${repo} · ${summary(data)}" src="/${repo}.svg"></a>
+  <a class="preview" href="${image}"><img alt="${repo} · ${summary(data)}" src="${image}"></a>
   <aside>
-    <h2>Embed this roadmap</h2>
-    <p>Paste this Markdown into your README. We check GitHub every six hours. The image URL stays the same.</p>
+    <h2>Customize your image</h2>
+    <form id="controls" data-repo="${repo}">
+      <label for="view">Layout</label>
+      <select id="view" name="view">
+        ${[['list','Goal checklist'],['progress','Progress by area'],['timeline','Timeline']].map(([key, label]) =>
+          `<option value="${key}" ${prefs.view === key ? 'selected' : ''}>${label}</option>`).join('')}
+      </select>
+      <label><input type="checkbox" name="group" ${checked(prefs.grouped || prefs.view === 'progress')} ${prefs.view === 'progress' ? 'disabled' : ''}> Show groups</label>
+      <label><input type="checkbox" name="top" ${checked(prefs.top)}> Top 10 goals</label>
+      <label><input type="checkbox" name="hideDone" ${checked(prefs.hideDone)}> Hide completed goals</label>
+      <label><input type="checkbox" name="tasks" ${checked(prefs.tasks)}> Show task counters</label>
+    </form>
+    <hr>
+    <h3>README embed</h3>
     <textarea aria-label="Markdown embed" readonly spellcheck="false">${escape(markdown)}</textarea>
     <button id="copy" aria-live="polite">Copy Markdown</button>
-    <div class="links"><a href="/${repo}.svg">View SVG ↗</a><a href="/${repo}.json">JSON ↗</a></div>
-    <hr>
+    <div class="links"><a href="${image}">View SVG ↗</a><a href="/${repo}.json">JSON ↗</a></div>
+  </aside>
+</section>
+<section class="source">
     <h3>Source</h3>
     <a href="${tree}/${native ? 'rattle/goals' : 'GOALS.md'}">${repo} ↗</a>
     <p class="small">${ref === 'HEAD' ? 'Default branch' : 'Preview · ' + escape(ref)} · <a href="${github}/commit/${sha}">${sha.slice(0,8)}</a></p>
     <p class="small">Indexed ${data.indexedAt.slice(0,16).replace('T',' ')} UTC</p>
-  </aside>
 </section>
 <section class="tasks"><h2>Goals and tasks</h2>
 <p>${native ? 'Open parts come from each crate’s unproved list. Check claim branches before picking up work.' : 'Goal status comes from GOALS.md. Task counts include only explicit checkboxes.'}</p>
@@ -47,6 +69,33 @@ ${goals.map(goal => {
 
 export const copy = `
 const button = document.querySelector('#copy');
+const form = document.querySelector('#controls');
+const fields = form.elements;
+const repo = form.dataset.repo;
+const base = location.origin + '/' + repo;
+let grouped = fields.group.checked && !fields.group.disabled;
+form.onchange = event => {
+  if (event.target === fields.group) grouped = fields.group.checked;
+  const view = fields.view.value;
+  fields.group.disabled = view === 'progress';
+  fields.group.checked = grouped || fields.group.disabled;
+  const query = new URLSearchParams();
+  if (view !== 'list') query.set('view', view);
+  if (grouped && view !== 'progress') query.set('group', '1');
+  if (fields.top.checked) query.set('top', '10');
+  if (fields.hideDone.checked) query.set('hideDone', '1');
+  if (!fields.tasks.checked) query.set('tasks', '0');
+  const suffix = query.size ? '?' + query : '';
+  const image = base + '.svg' + suffix;
+  const page = base + suffix;
+  document.querySelector('img').src = image;
+  document.querySelector('.preview').href = image;
+  document.querySelector('.links a').href = image;
+  document.querySelector('textarea').value = '[![' + repo + ' roadmap](' + image + ')](' + page + ')';
+  history.replaceState(null, '', page);
+  button.textContent = 'Copy Markdown';
+};
+form.onchange({ target: form });
 button.onclick = async () => {
   const field = document.querySelector('textarea');
   try {
@@ -70,9 +119,13 @@ nav a[aria-current]{background:#27273d;color:white;border-color:transparent}
 .grid{display:grid;grid-template-columns:minmax(0,1fr) 296px;gap:28px;align-items:start}
 img{display:block;width:100%;border-radius:16px;box-shadow:0 8px 20px #22224412}
 aside{padding:22px;border-radius:16px;background:white;border:1px solid #e1dfdc;font-size:14px}
-h2{font-size:21px;letter-spacing:-.035em}textarea{background:#f6f5fa;border:1px solid #e4e3eb;border-radius:8px;width:100%;margin:16px 0 10px;display:block;height:140px;padding:10px;font:12px/1.55 ui-monospace,monospace;word-break:break-all;resize:vertical;color:#3a3955}
+h2{font-size:21px;letter-spacing:-.035em}textarea{background:#f6f5fa;border:1px solid #e4e3eb;border-radius:8px;width:100%;margin:16px 0 10px;display:block;height:112px;padding:10px;font:12px/1.55 ui-monospace,monospace;word-break:break-all;resize:vertical;color:#3a3955}
 button{cursor:pointer;background:#5343bb;color:white;font:inherit;font-weight:650;width:100%;padding:11px;border:none;border-radius:8px}button:hover{background:#392b9a}
 .links{margin-top:14px;color:#5046a2}hr{border:0;border-top:1px solid #e7e5e3;margin:20px 0}h3{font-size:12px;text-transform:uppercase;letter-spacing:.1em;color:#686780;margin-bottom:5px}.small{margin-top:4px;font-size:13px}
+form{display:grid;gap:10px;margin-top:14px}label{display:flex;align-items:center;gap:10px;cursor:pointer}
+input{accent-color:#5442bd;margin:0;width:16px;height:16px}select{font:inherit;color:inherit;background:#faf9fc;border:1px solid #d7d6e2;padding:9px;border-radius:8px;margin:-5px 0 4px}
+.source{display:flex;align-items:baseline;gap:10px 16px;flex-wrap:wrap;margin-top:22px;font-size:14px}
+.source .small,.source h3{margin:0}
 .tasks{max-width:796px;margin:40px 0}.tasks h2{font-size:28px}.tasks p{margin:4px 0 20px}
 article{border-top:1px solid #dfdfdf;padding:16px 0;overflow-wrap:anywhere}article span{font-size:14px;color:#65657c}ul{display:flex;gap:8px;flex-wrap:wrap;list-style:none;margin:10px 0 0;padding:0}li{padding:4px 9px;border-radius:5px;background:#ebe9f7;color:#564597;font:13px/1.5 ui-monospace,monospace}
 footer{border-top:1px solid #dfdfdf;padding:24px 0 44px;font-size:14px}

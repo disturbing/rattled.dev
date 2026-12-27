@@ -13,6 +13,7 @@ Use `format: 'markdown'` for a root-level file on the default branch.
 
 ## G-001: Run the compiler on a clean machine
 - status: active
+- group: Developer tools
 - scope: bin, test
 - why: A first build should install the pinned compiler automatically.
 
@@ -21,6 +22,8 @@ Use `format: 'markdown'` for a root-level file on the default branch.
 
 ## G-002: Document supported platforms
 - status: open
+- group: Developer tools
+- stage: next
 ```
 
 - Use 1–100 level-two headings in priority order. Each has a unique `G-` ID
@@ -31,6 +34,26 @@ Use `format: 'markdown'` for a root-level file on the default branch.
 - Other prose, fenced code examples and fields like `check`, `scope` and `why` are ignored.
   Use plain text for display. Inline Markdown is shown literally.
 - See [rattle-cloudflare](https://roadmap.rattled.dev/disturbing/rattle-cloudflare) for an example.
+
+## Sections and progress
+
+- `- group: Developer tools` assigns a goal to a named area. Group names are
+  case-sensitive and up to 48 characters. Missing groups appear under General.
+  Groups and their goals follow their first appearance in the selected list.
+- `- stage: next` or `- stage: later` places open goals on the timeline.
+  Without a stage they stay Open. Status overrides the planned stage.
+  Done goals appear under Done, active under Now, and paused under Paused.
+- The bar divides the number of done goals by the number of goals in that
+  area. Each goal has equal weight. Checkbox totals are independent, so a
+  partially checked task list never changes a goal's status or percentage.
+- Hiding completed goals happens before limiting the selection to 10 or 12.
+  The checklist and timeline then group the selection. The area summary shows
+  the first unfinished goal in the selection, or a completed one if all are
+  done. Area and project totals always cover the entire snapshot.
+  Timeline stage counts refer to visible goals.
+- For native crates, optional `groups` in [the registry](src/projects.mjs)
+  maps crate IDs to display areas. Only editors assign areas. Open parts and
+  goal names come from the project itself.
 
 ## Rattle goal crates
 
@@ -56,5 +79,5 @@ completion percentage. Goals sort by directory name.
 
 The versioned public object has `version` (1), `repo`, `format`, `ref` (`HEAD`
 or a configured preview branch), `sha`, `indexedAt` (UTC ISO 8601) and `goals`.
-Every goal has `id`, `title`, `status` and `tasks`. Each task has `title` and
+Every goal has `id`, `title`, `status` and `tasks`. Fields `group` and `stage` are optional. Each task has `title` and
 a boolean `done`. See [the current snapshot](https://roadmap.rattled.dev/disturbing/rattle.json).

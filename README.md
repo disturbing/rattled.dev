@@ -21,6 +21,27 @@ Choose a project and click **Copy Markdown** or paste this example.
 | [/{owner}/{repo}.svg](https://roadmap.rattled.dev/disturbing/rattle.svg) | A snapshot of up to 12 goals |
 | [/{owner}/{repo}.json](https://roadmap.rattled.dev/disturbing/rattle.json) | Full index with commit SHA and UTC timestamp |
 
+## Customize your image
+
+Open the [image builder](https://roadmap.rattled.dev/disturbing/rattle-cloudflare?view=progress).
+Choose a layout and check the options you want. Copy Markdown includes the
+same settings on the image and its link. No account or saved preferences required.
+
+| Layout | Example | What it shows |
+| --- | --- | --- |
+| Checklist | [Grouped goals](https://roadmap.rattled.dev/disturbing/rattle-cloudflare.svg?group=1) | Status per goal and optional section totals |
+| Progress by area | [Area counters](https://roadmap.rattled.dev/disturbing/rattle-cloudflare.svg?view=progress) | A row per area with the first unfinished goal and an overall count |
+| Timeline | [Stages](https://roadmap.rattled.dev/disturbing/rattle-cloudflare.svg?view=timeline) | Goals arranged by phase, with empty stages omitted |
+
+Combine `group=1`, `top=10`, `hideDone=1` and `tasks=0` on either the page or
+the SVG URL. For example, [the first ten unfinished goals by area](https://roadmap.rattled.dev/disturbing/rattle-cloudflare?group=1&top=10&hideDone=1).
+These settings only change presentation. The JSON stays complete.
+
+The default SVG is stored alongside the snapshot. Custom SVGs render from the
+same cached data with five-minute HTTP caching. Customizing an image never
+calls GitHub or writes a KV key. The area counters and phases take inspiration
+from the [Rattle Foundation README](https://github.com/rattle-foundation/rattle#roadmap).
+
 ## Add a project
 
 1. Put [GOALS.md](FORMAT.md) on your public repository’s default branch, or use Rattle goal crates.

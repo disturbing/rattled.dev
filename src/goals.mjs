@@ -23,6 +23,13 @@ export function markdown(source) {
         throw Error('Invalid status for ' + goal.id);
       }
       goal.status = status;
+    } else if (goal && /^- (group|stage):/.test(line)) {
+      const [, key, value] = /^- (group|stage):(.*)/.exec(line);
+      const field = value.trim();
+      if (goal[key] || !field || field.length > 48 || (key === 'stage' && !['next', 'later'].includes(field))) {
+        throw Error('Invalid ' + key + ' for ' + goal.id);
+      }
+      goal[key] = field;
     } else if (goal) {
       const task = /^- \[([ xX])\] (.+)/.exec(line);
       if (task) goal.tasks.push({ title: task[2], done: task[1] !== ' ' });

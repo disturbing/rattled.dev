@@ -30,43 +30,139 @@ function horizon() {
   </g>`;
 }
 
-export function summary({ goals, format }) {
+export function summary({ goals, format }, showTasks = true) {
   const done = goals.filter(g => g.status === 'done').length;
   const tasks = goals.reduce((n, g) => n + g.tasks.filter(t => !t.done).length, 0);
   const count = format === 'rattle' ? goals.length + ' goals' : done + ' of ' + goals.length + ' goals done';
+  if (!showTasks) return count;
   return count + '  ·  ' + tasks + ' open ' + (tasks === 1 ? 'task' : 'tasks');
 }
 
-export function svg(data) {
+const stages = { done: 'Done', active: 'Now', next: 'Next', later: 'Later', open: 'Open', paused: 'Paused' };
+
+export function options(params = new URLSearchParams()) {
+  const view = params.get('view');
+  return {
+    view: ['progress', 'timeline'].includes(view) ? view : 'list',
+    grouped: params.get('group') === '1',
+    top: params.get('top') === '10',
+    hideDone: params.get('hideDone') === '1',
+    tasks: params.get('tasks') !== '0',
+  };
+}
+
+const area = goal => goal.group || 'General';
+const stage = goal => goal.status === 'open' ? goal.stage || 'open' : goal.status;
+const byArea = goals => Map.groupBy(goals, area);
+
+function sections(goals, prefs) {
+  if (prefs.view === 'timeline') {
+    const buckets = Map.groupBy(goals, stage);
+    return Object.keys(stages).filter(key => buckets.has(key)).map(key => ({
+      name: stages[key], goals: buckets.get(key), color: palette[key] || (key === 'next' ? '#b7abff' : '#95b8fe'),
+    }));
+  }
+  if (prefs.grouped || prefs.view === 'progress') {
+    return Array.from(byArea(goals), ([name, goals]) => ({ name, goals, color: '#c1b7ff' }));
+  }
+  return [{ goals }];
+}
+
+function counter(goals, native, showTasks) {
+  if (native && !showTasks) return goals.length + (goals.length === 1 ? ' goal' : ' goals');
+  if (native) {
+    const open = goals.reduce((n, g) => n + g.tasks.length, 0);
+    return open + (open === 1 ? ' open part' : ' open parts');
+  }
+  const done = goals.filter(g => g.status === 'done').length;
+  return done + ' / ' + goals.length + ' goals done';
+}
+
+function meter(goals, x, y, width) {
+  const done = goals.filter(g => g.status === 'done').length;
+  return `<rect x="${x}" y="${y}" width="${width}" height="7" rx="3.5" fill="#41435c"/>
+  <rect x="${x}" y="${y}" width="${width * done / goals.length}" height="7" rx="3.5" fill="#6ee2ba"/>`;
+}
+
+function progressRow(name, visible, all, native, showTasks) {
+  const details = visible.find(g => g.status !== 'done') ?? visible[0];
+  const tasks = all.flatMap(g => g.tasks);
+  const checked = tasks.filter(t => t.done).length;
+  const counts = showTasks && tasks.length && !native ? ` · ${checked}/${tasks.length} tasks done` : '';
+  const right = native ? '' :
+    Math.round(100 * all.filter(g => g.status === 'done').length / all.length) + '%';
+  return `<path stroke="#343547" d="M28 0H772"/>
+    <text x="28" y="30" font-size="19" font-weight="650">${shorten(name, 26)}</text>
+    <text x="28" y="55" font-size="15" fill="#bfc0d6">${shorten(details.title, 51)}</text>
+    <text x="720" y="30" text-anchor="end" fill="#d3d3e4" font-size="14">${counter(all, native, showTasks)}${counts}</text>
+    <text x="772" y="54" text-anchor="end" font-size="15" fill="#80e1c3">${right}</text>
+    ${native ? `<text x="720" y="54" text-anchor="end" font-size="14" fill="#bfc0d6">${showTasks ? counter(all, true, false) : ''}</text>` : meter(all, 491, 45, 229)}`;
+}
+
+function goalRow(goal, prefs, section, native) {
+  const color = palette[goal.status];
+  const open = goal.tasks.filter(t => !t.done).length;
+  const counts = native ? open + (open === 1 ? ' task' : ' tasks') :
+    (goal.tasks.length - open) + '/' + goal.tasks.length + ' tasks done';
+  const tasks = prefs.tasks && goal.tasks.length ? counts : '';
+  const timeline = prefs.view === 'timeline';
+  const title = timeline && prefs.grouped ? area(goal) + ' · ' + goal.title : goal.title;
+  return `<path stroke="#313244" d="M${timeline ? 59 : 28} 0H772"/>
+    ${timeline ? `<path stroke="${section.color}" opacity=".55" stroke-width="2" d="M37 0V44"/>` : ''}
+    <circle cx="37" cy="22" r="8" fill="#151624" stroke="${color}" stroke-width="2"/>
+    ${goal.status === 'done' ? `<path stroke="${color}" stroke-width="2" fill="none" d="m33 22 3 3 5-6"/>` : ''}
+    <text x="59" y="28" font-size="17" font-weight="500">${shorten(title, tasks ? 48 : 58)}</text>
+    <text x="671" y="27" font-size="14" text-anchor="end" fill="#b8b9cd">${tasks}</text>
+    <rect x="696" y="9" width="76" height="26" rx="13" fill="${color}" opacity=".12"/>
+    <text x="734" y="27" font-size="14" font-weight="600" text-anchor="middle" fill="${color}">${labels[goal.status]}</text>`;
+}
+
+export function svg(data, prefs = options()) {
   const { repo, goals, indexedAt, sha } = data;
-  const rows = goals.slice(0, 12);
-  const more = goals.length - rows.length;
-  const end = 122 + rows.length * 44 + (more ? 38 : 0);
-  const caption = escape(repo + ' roadmap — ' + summary(data));
+  const native = data.format === 'rattle';
+  const visible = goals.filter(g => !prefs.hideDone || g.status !== 'done').slice(0, prefs.top ? 10 : 12);
+  const areas = byArea(goals);
+  const rows = [];
+  let end = 122;
+  function add(content, height) {
+    rows.push(`<g transform="translate(0 ${end})">${content}</g>`);
+    end += height;
+  }
+
+  for (const section of sections(visible, prefs)) {
+    const { name, goals: items, color } = section;
+    if (prefs.view === 'progress') {
+      add(progressRow(name, items, areas.get(name), native, prefs.tasks), 76);
+      continue;
+    }
+    if (name) {
+      const timeline = prefs.view === 'timeline';
+      const all = timeline ? items : areas.get(name);
+      const count = timeline ? items.length + (items.length === 1 ? ' goal' : ' goals') : counter(all, native, prefs.tasks);
+      add(`<rect x="18" y="4" width="764" height="34" rx="6" fill="#25263b"/>
+        <text x="29" y="27" font-size="16" font-weight="650" fill="${color}">${shorten(name, 38)}</text>
+        ${!timeline && !native ? meter(all, 491, 18, 155) : ''}
+        <text x="762" y="26" text-anchor="end" font-size="14" fill="#d4d4e8">${count}</text>`, 42);
+    }
+    for (const goal of items) add(goalRow(goal, prefs, section, native), 44);
+  }
+  if (!visible.length) add('<text x="28" y="25" font-size="16">No goals to display</text>', 42);
+  if (visible.length < goals.length) {
+    add(`<text x="28" y="24" fill="#cdcde1" font-size="14">Showing ${visible.length} of ${goals.length} goals · Totals include hidden goals</text>`, 38);
+  }
+
+  const title = { progress: 'PROGRESS BY AREA', timeline: 'PROJECT TIMELINE', list: 'PROJECT ROADMAP' }[prefs.view];
+  const caption = escape(repo + ' roadmap — ' + summary(data, prefs.tasks));
   return `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="${end + 54}" viewBox="0 0 800 ${end + 54}" role="img" aria-labelledby="title desc">
   <title id="title">${caption}</title>
-  <desc id="desc">${rows.map(g => escape(g.title + ' — ' + g.status)).join('. ')}</desc>
+  <desc id="desc">${visible.map(g => escape(g.title + ' — ' + g.status)).join('. ')}</desc>
   <rect width="800" height="${end + 54}" rx="16" fill="#151624"/>
   ${horizon()}
   <g font-family="Inter, -apple-system, BlinkMacSystemFont, Arial, sans-serif" fill="#fafaff">
-    <text x="28" y="32" font-size="12" font-weight="700" letter-spacing="2" fill="#ffb88a">PROJECT ROADMAP</text>
+    <text x="28" y="32" font-size="12" font-weight="700" letter-spacing="2" fill="#ffb88a">${title}</text>
     <text x="27" y="67" font-size="27" font-weight="700">${shorten(repo, 29)}</text>
-    <text x="28" y="96" font-size="16" fill="#cdcde1" xml:space="preserve">${summary(data)}</text>
-    ${rows.map((goal, i) => {
-      const color = palette[goal.status];
-      const open = goal.tasks.filter(t => !t.done).length;
-      const tasks = open ? open + (open === 1 ? ' task' : ' tasks') : '';
-      return `<g transform="translate(0 ${122 + i * 44})">
-        <path stroke="#313244" d="M28 0H772"/>
-        <circle cx="37" cy="22" r="8" fill="none" stroke="${color}" stroke-width="2"/>
-        ${goal.status === 'done' ? `<path stroke="${color}" stroke-width="2" fill="none" d="m33 22 3 3 5-6"/>` : ''}
-        <text x="59" y="28" font-size="17" font-weight="500">${shorten(goal.title, 51)}</text>
-        <text x="668" y="27" font-size="14" text-anchor="end" fill="#b8b9cd">${tasks}</text>
-        <rect x="696" y="9" width="76" height="26" rx="13" fill="${color}" opacity=".12"/>
-        <text x="734" y="27" font-size="14" font-weight="600" text-anchor="middle" fill="${color}">${labels[goal.status]}</text>
-      </g>`;
-    }).join('')}
-    ${more ? `<text x="29" y="${end - 12}" fill="#cdcde1" font-size="15">+ ${more} more goals</text>` : ''}
+    <text x="28" y="96" font-size="16" fill="#cdcde1" xml:space="preserve">${summary(data, prefs.tasks)}</text>
+    ${rows.join('')}
     <path stroke="#343547" d="M28 ${end}H772"/>
     <g font-size="14" fill="#a9a9c5">
       <text x="28" y="${end + 31}">Indexed ${indexedAt.slice(0, 16).replace('T', ' ')} UTC  ·  ${sha.slice(0, 8)}</text>
