@@ -1,0 +1,16 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "rattled-roadmap",
+  "main": "src/worker.mjs",
+  "compatibility_date": "2026-12-17",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "roadmap.rattled.dev", "custom_domain": true }],
+  "triggers": { "crons": ["17 */6 * * *"] },
+  "kv_namespaces": [{ "binding": "SNAPSHOTS", "id": "540e0f06dd964b16a03a28d80a8154c1" }],
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 0.05,
+    "traces": { "enabled": true, "head_sampling_rate": 0.01 }
+  }
+}
