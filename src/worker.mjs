@@ -1,10 +1,17 @@
-import { snapshot } from './github.mjs';
+import { snapshot, recentReleases } from './github.mjs';
 import { projects } from './projects.mjs';
 import { svg, options } from './render.mjs';
 import { page, copy, css } from './page.mjs';
 
 export async function refresh(storage, project, now, request) {
   const data = await snapshot(project, now, request);
+  try {
+    data.releases = await recentReleases(project, request);
+  } catch (error) {
+    // Release metadata is optional. Never delay a good goals update on a failed feed.
+    console.warn({ repo: project.repo, releases: error.message });
+    data.releases = [];
+  }
   const image = svg(data);
   await storage.put(project.storageKey ?? project.repo, JSON.stringify({ data, image }));
   return data;
@@ -51,7 +58,7 @@ async function serve(request, env) {
   const data = cached.data.repo === project.repo ? cached.data : { ...cached.data, repo: project.repo };
   const prefs = options(searchParams);
   if (ext === '.svg') {
-    const custom = prefs.view !== 'list' || prefs.grouped || prefs.hideDone || prefs.top || !prefs.tasks;
+    const custom = prefs.view !== 'list' || prefs.grouped || prefs.hideDone || prefs.top || !prefs.tasks || prefs.releases !== 1;
     return response(custom || data !== cached.data ? svg(data, prefs) : cached.image, 'image/svg+xml');
   }
   if (ext === '.json') return response(JSON.stringify(data), 'application/json');

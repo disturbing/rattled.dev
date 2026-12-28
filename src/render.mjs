@@ -42,8 +42,10 @@ const stages = { done: 'Done', active: 'Now', next: 'Next', later: 'Later', open
 
 export function options(params = new URLSearchParams()) {
   const view = params.get('view');
+  const releases = params.get('releases');
   return {
     view: ['progress', 'timeline'].includes(view) ? view : 'list',
+    releases: releases === '0' ? 0 : releases === '3' ? 3 : 1,
     grouped: params.get('group') === '1',
     top: params.get('top') === '10',
     hideDone: params.get('hideDone') === '1',
@@ -117,6 +119,32 @@ function goalRow(goal, prefs, section, native) {
     <text x="734" y="27" font-size="14" font-weight="600" text-anchor="middle" fill="${color}">${labels[goal.status]}</text>`;
 }
 
+function releaseRows(releases) {
+  const tagLength = Math.min(20, Math.max(...releases.map(r => Array.from(r.tag).length)));
+  const x = 143 + tagLength * 9;
+  const width = 659 - x;
+  const content = releases.map(({ tag, title, publishedAt, prerelease }, index) => {
+    const date = new Date(publishedAt).toLocaleDateString('en-US', {
+      month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC',
+    });
+    const color = prerelease ? '#c7bbff' : '#ffbb8c';
+    return `<g transform="translate(0 ${index * 36})" font-size="15">
+      <path d="M29 11h9l8 8-8 8-9-9Z" fill="none" stroke="${color}" stroke-width="1.7" stroke-linejoin="round"/>
+      <circle cx="34" cy="15.5" r="1.5" fill="${color}"/>
+      <text x="55" y="24" fill="${color}" font-weight="600">${prerelease ? 'Preview' : 'Released'}</text>
+      <text x="129" y="24" fill="${color}" font-family="ui-monospace, monospace" font-size="14" clip-path="url(#version)">${shorten(tag, tagLength)}</text>
+      <text x="${x}" y="24" clip-path="url(#headline)">${shorten(title, Math.floor(width / 7.8))}</text>
+      <text x="771" y="24" text-anchor="end" fill="#cdcde1" font-size="14">${date}</text>
+    </g>`;
+  });
+  return `<defs>
+    <clipPath id="version"><rect x="129" width="${x - 137}" height="36"/></clipPath>
+    <clipPath id="headline"><rect x="${x}" width="${width}" height="36"/></clipPath>
+    </defs>
+    <rect x="18" width="764" height="${36 * releases.length + 2}" rx="8" fill="#2c293c"/>
+    ${content.join('')}`;
+}
+
 export function svg(data, prefs = options()) {
   const { repo, goals, indexedAt, sha } = data;
   const native = data.format === 'rattle';
@@ -129,6 +157,8 @@ export function svg(data, prefs = options()) {
     end += height;
   }
 
+  const releases = (data.releases ?? []).slice(0, prefs.releases);
+  if (releases.length) add(releaseRows(releases), releases.length * 36 + 12);
   for (const section of sections(visible, prefs)) {
     const { name, goals: items, color } = section;
     if (prefs.view === 'progress') {
@@ -146,16 +176,20 @@ export function svg(data, prefs = options()) {
     }
     for (const goal of items) add(goalRow(goal, prefs, section, native), 44);
   }
-  if (!visible.length) add('<text x="28" y="25" font-size="16">No goals to display</text>', 42);
-  if (visible.length < goals.length) {
+  if (!visible.length && !releases.length) add('<text x="28" y="25" font-size="16">No goals to display</text>', 42);
+  if (visible.length && visible.length < goals.length) {
     add(`<text x="28" y="24" fill="#cdcde1" font-size="14">Showing ${visible.length} of ${goals.length} goals · Totals include hidden goals</text>`, 38);
   }
 
   const title = { progress: 'PROGRESS BY AREA', timeline: 'PROJECT TIMELINE', list: 'PROJECT ROADMAP' }[prefs.view];
+  const description = [
+    ...releases.map(r => (r.prerelease ? 'Preview ' : 'Released ') + r.tag + ' · ' + r.title + ' · ' + r.publishedAt.slice(0, 10)),
+    ...visible.map(g => g.title + ' — ' + g.status),
+  ];
   const caption = escape(repo + ' roadmap — ' + summary(data, prefs.tasks));
   return `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="${end + 54}" viewBox="0 0 800 ${end + 54}" role="img" aria-labelledby="title desc">
   <title id="title">${caption}</title>
-  <desc id="desc">${visible.map(g => escape(g.title + ' — ' + g.status)).join('. ')}</desc>
+  <desc id="desc">${escape(description.join('. '))}</desc>
   <rect width="800" height="${end + 54}" rx="16" fill="#151624"/>
   ${horizon()}
   <g font-family="Inter, -apple-system, BlinkMacSystemFont, Arial, sans-serif" fill="#fafaff">

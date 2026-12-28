@@ -28,10 +28,12 @@ The [paid plan](https://developers.cloudflare.com/workers/platform/pricing/) sta
 at $5 per account per month. No upgrade is required for this setup.
 
 The first constraint for polling is often subrequests. An ordinary Markdown
-project takes one commit lookup, one raw file fetch and one KV write.
+project takes a commit lookup, a raw file fetch, a release lookup and a KV write.
 A preview fallback adds two fetches. Rattle uses one commit lookup, one directory
-listing, one raw fetch per goal and one KV write. At six native goals and one
-preview, that's 14 subrequests per tick. Even 17 ordinary Markdown projects
+listing, one raw fetch per goal, a release lookup and one KV write. At six native
+goals and one Markdown project, that's 14 subrequests per tick, or 16 with the
+preview fallback. Release summaries share the existing KV value and add no
+reads or writes. Even 13 ordinary Markdown projects
 would exceed 50 in one invocation. Stay below the cap and monitor CPU and failures.
 The [GitHub REST API](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api)
 also limits anonymous callers to 60 requests/hour per IP. Shared egress can
@@ -43,7 +45,7 @@ exhaust that budget. Raw file downloads are additional traffic.
 are free. The [manual workflow](.github/workflows/index.yml) runs the same
 indexer and bulk uploads KV values. It avoids the scheduled Worker's CPU and
 subrequest limits. KV charges, read traffic and GitHub throttling still apply.
-If any source fails, the batch stops before upload.
+If any goals source fails, the batch stops before upload.
 
 To switch schedulers, set the repository variable `CLOUDFLARE_ACCOUNT_ID`
 and secret `CLOUDFLARE_API_TOKEN` for KV writes in the target account.
