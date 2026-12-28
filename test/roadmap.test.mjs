@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { markdown, rattle } from '../src/goals.mjs';
-import { snapshot } from '../src/github.mjs';
+import { snapshot, recentReleases } from '../src/github.mjs';
 import { projects } from '../src/projects.mjs';
 import { summary, svg } from '../src/render.mjs';
 import worker, { refresh } from '../src/worker.mjs';
@@ -62,6 +62,7 @@ test('a single revision supplies all native goals regardless of directory order'
 const head = '/repos/disturbing/rattle-cloudflare/commits/HEAD';
 const file = '/disturbing/rattle-cloudflare/' + sha + '/GOALS.md';
 const project = projects[1];
+const feed = '/repos/' + project.repo + '/releases?per_page=5';
 
 test('preview is only used on a missing file, default branch wins once merged', async () => {
   const data = await snapshot(project, now, mock({
@@ -75,7 +76,7 @@ test('preview is only used on a missing file, default branch wins once merged', 
 test('a failed refresh never replaces the last good image', async () => {
   let value;
   const store = { put(key, batch) { assert.equal(key, project.repo); value = batch; } };
-  const run = source => refresh(store, project, now, mock({ [head]: sha, [file]: source }));
+  const run = source => refresh(store, project, now, mock({ [head]: sha, [file]: source, [feed]: '[]' }));
   await run(fixture);
   const previous = value;
   assert.match(JSON.parse(value).image, /Parse &lt;status&gt; &amp; labels/);
@@ -201,6 +202,7 @@ test('the renamed project can read old snapshots and refresh all embeds at once'
   assert.equal(cached.data, previous);
   const next = await refresh(store, projects[0], now, mock({
     [route]: branch,
+    ['/repos/' + current + '/releases?per_page=5']: '[]',
     ['/repos/' + current + '/contents/rattle/goals?ref=' + branch]: '[{"type":"dir","name":"windows"}]',
     ['/' + current + '/' + branch + '/rattle/goals/windows/BUILD.bazel']: 'unproved = ["older", "extra"],',
   }));
@@ -209,4 +211,78 @@ test('the renamed project can read old snapshots and refresh all embeds at once'
   assert.equal(next.goals[0].tasks.length, 2);
   await checkRoutes(next);
   assert.deepEqual([...new Set(keys)], [old]);
+});
+
+function release(tag, day, extra = {}) {
+  return { tag_name: tag, name: tag + ' · New features', published_at: '2026-12-' + day + 'T23:10:00Z', ...extra };
+}
+
+test('the release feed orders published versions by date and only uses previews when needed', async () => {
+  const entries = [
+    release('v2', 12, { name: 'v2', body: '## Changes\n- **Ship** [docs](url)' }),
+    release('v4', 14), release('v3', 13), release('v1', 11), release('v5', 15, { prerelease: true }),
+  ];
+  const list = await recentReleases(project, mock({ [feed]: JSON.stringify(entries) }));
+  assert.deepEqual(list.map(r => r.tag), ['v4', 'v3', 'v2']);
+  assert.equal(list[0].title, 'New features');
+  assert.equal(list[2].title, 'Ship docs');
+  const previews = [
+    release('compiler-build', 17), release('toolchain-draft', 16, { draft: true }),
+    release('toolchain-incomplete', 15, { published_at: null }),
+    release('toolchain-abc1234', 14, { prerelease: true, name: 'Windows (abc1234), with -O3' }),
+  ];
+  const native = await recentReleases(projects[0], mock({
+    ['/repos/' + projects[0].repo + '/releases?per_page=5']: JSON.stringify(previews),
+  }));
+  assert.deepEqual(native, [{ tag: 'toolchain-abc1234', title: 'Windows, with -O3',
+    publishedAt: '2026-12-14T23:10:00.000Z', prerelease: true }]);
+});
+
+test('the cached image, layout controls, project links and README share the release selection', async () => {
+  let cached;
+  const entries = [release('v3', 13, { name: 'v3 · Faster <builds> & tools' }), release('v2', 12), release('v1', 11)];
+  const store = {
+    put(key, value) { cached = JSON.parse(value); },
+    get() { return cached; },
+  };
+  await refresh(store, project, now, mock({ [head]: sha, [file]: fixture, [feed]: JSON.stringify(entries) }));
+  const get = async path => (await worker.fetch(new Request('https://example.org/' + project.repo + path),
+    { SNAPSHOTS: store })).text();
+  const latest = await get('.svg');
+  assert.equal(latest, cached.image);
+  assert.match(latest, /Faster &lt;builds&gt; &amp; tools/);
+  assert.match(latest, /Dec 13, 2026/);
+  assert.doesNotMatch(latest, />v[12]<|Released v[12] |<builds>/);
+  assert.equal(await get('.svg?releases=999'), latest);
+  const off = await get('.svg?releases=0');
+  assert.doesNotMatch(off, /Released|v3|Faster/);
+  assert.equal(off, svg({ ...cached.data, releases: [] }));
+  for (const layout of ['list', 'progress', 'timeline']) {
+    const image = await get('.svg?view=' + layout + '&releases=3');
+    assert.match(image, />v3<.*>v2<.*>v1</s);
+    assert.match(image, /1 of 2 goals done/);
+  }
+  const html = await get('?view=progress&releases=3');
+  assert.doesNotMatch(html, /<select/);
+  assert.match(html, /name="view" value="progress" checked/);
+  assert.match(html, /name="releases" value="3" checked/);
+  assert.ok(html.includes('/disturbing/Rattled?view=progress&amp;releases=3'));
+  assert.ok(html.includes('.svg?view=progress&amp;releases=3)](https://example.org/' + project.repo + '?view=progress&amp;releases=3)'));
+  assert.equal(JSON.parse(await get('.json?releases=0')).releases.length, 3);
+  cached.data.goals = cached.data.goals.filter(g => g.status === 'done');
+  const compact = await get('.svg?hideDone=1');
+  assert.match(compact, /1 of 1 goals done/);
+  assert.match(compact, />v3</);
+  assert.doesNotMatch(compact, /No goals|Showing 0/);
+});
+
+test('an unavailable release feed still publishes fresh goals without an empty release row', async () => {
+  for (const response of [503, 'invalid JSON', 'x'.repeat(131073), '[]']) {
+    let saved;
+    await refresh({ put(key, value) { saved = JSON.parse(value); } }, project, now,
+      mock({ [head]: sha, [file]: fixture, [feed]: response }));
+    assert.deepEqual(saved.data.releases, []);
+    assert.match(saved.image, /1 of 2 goals done/);
+    assert.doesNotMatch(saved.image, /Released|Preview/);
+  }
 });

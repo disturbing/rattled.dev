@@ -35,6 +35,12 @@ same settings on the image and its link. No account or saved preferences require
 | Progress by area | [Area counters](https://roadmap.rattled.dev/disturbing/rattle-cloudflare.svg?view=progress) | A row per area with the first unfinished goal and an overall count |
 | Timeline | [Stages](https://roadmap.rattled.dev/disturbing/rattle-cloudflare.svg?view=timeline) | Goals arranged by phase, with empty stages omitted |
 
+**Recent releases** shows the latest version, title and publication date in
+one row by default. Select [Last 3](https://roadmap.rattled.dev/disturbing/rattle-cloudflare?view=progress&releases=3)
+for up to three rows or [Off](https://roadmap.rattled.dev/disturbing/rattle-cloudflare?releases=0)
+for goals alone. For a short update, [hide completed goals](https://roadmap.rattled.dev/disturbing/rattle-cloudflare?releases=3&hideDone=1).
+Switching projects keeps the image settings.
+
 Combine `group=1`, `top=10`, `hideDone=1` and `tasks=0` on either the page or
 the SVG URL. For example, [the first ten unfinished goals by area](https://roadmap.rattled.dev/disturbing/rattle-cloudflare?group=1&top=10&hideDone=1).
 These settings only change presentation. The JSON stays complete.
@@ -60,9 +66,16 @@ and stores the JSON and rendered SVG together in one KV value per project.
 The Cloudflare integration can use a preview branch while its first GOALS.md is awaiting merge.
 The default branch takes precedence as soon as the file appears.
 
+Each refresh checks the first five entries in GitHub Releases. The indexer
+skips drafts, prefers stable releases and labels prereleases as previews when
+there are no stable matches. It sorts by publication date and saves up to three
+summaries in `releases`. Titles fall back to a line of release notes. A project
+can set `releasePrefix` to filter tags, as Rattled does for toolchains. If the
+feed is empty or unavailable, the image shows goals alone.
+
 Readers never trigger GitHub requests. The Worker caches KV reads and sends a
 five-minute browser cache lifetime. GitHub's image proxy can add delay.
-If a source fails, the scheduled event reports failure and keeps that project's
+If a goals source fails, the scheduled event reports failure and keeps that project's
 previous snapshot. Other projects still refresh. Before the first success,
 the project returns 503. Check the timestamp on the card for freshness.
 
