@@ -35,6 +35,10 @@ goals and one Markdown project, that's 14 subrequests per tick, or 16 with the
 preview fallback. Release summaries share the existing KV value and add no
 reads or writes. Even 13 ordinary Markdown projects
 would exceed 50 in one invocation. Stay below the cap and monitor CPU and failures.
+CPU is close to its limit too. In local workerd on a busy Mac, a refresh of the two projects took about 24 ms
+in a new isolate and 7 ms after that. The first page of a new isolate took about 11 ms, and later ones 2 ms. Those numbers include
+workerd itself and count differently from Cloudflare's, so check CPU time in the dashboard. The Worker's size is 228 KiB
+compressed, of the 3 MB that Workers Free allows.
 The [GitHub REST API](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api)
 also limits anonymous callers to 60 requests/hour per IP. Shared egress can
 exhaust that budget. Raw file downloads are additional traffic.

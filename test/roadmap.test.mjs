@@ -1,13 +1,12 @@
-import { test } from 'node:test';
+// What the site does, seen from outside: the Worker runs in workerd, with a made-up GitHub.
+import { after, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { markdown, rattle } from '../src/goals.mjs';
-import { snapshot, recentReleases } from '../src/github.mjs';
-import { projects } from '../src/projects.mjs';
-import { summary, svg } from '../src/render.mjs';
-import worker, { refresh } from '../src/worker.mjs';
+import { branch, github, markdown, markdownKey, native, nativeKey, newModules, now, paths, sha, start } from './site.mjs';
 
-const sha = 'a'.repeat(40), branch = 'b'.repeat(40);
-const now = () => new Date('2026-12-19T01:23:45Z');
+const site = await start(newModules());
+after(() => site.stop());
+beforeEach(() => site.clear());
+
 const fixture = [
   '# Goals', '## G-007: Parse <status> & labels', '- status: open',
   '- [ ] document', '- [x] implement',
@@ -15,96 +14,142 @@ const fixture = [
   '## G-001: Ship', '- status: done',
 ].join('\r\n');
 
-function mock(routes) {
-  return async (url, options) => {
-    assert.equal(options.redirect, 'manual');
-    const path = new URL(url).pathname + new URL(url).search;
-    assert.ok(Object.hasOwn(routes, path), path);
-    const value = routes[path];
-    return typeof value === 'number' ? new Response(null, { status: value }) : new Response(value);
-  };
+const stored = async key => JSON.parse(await site.get(key));
+async function read(path, options) {
+  const { head, body } = await site.ask('/' + path, options);
+  return { status: Number(head.split(' ')[1]), head, text: body.toString() };
+}
+const text = async path => (await read(path)).text;
+
+// The data that a GOALS.md gives, or null if the refresh fails.
+async function goals(source) {
+  await site.clear();
+  const isWell = await site.refresh(github({ [paths.goals()]: source }));
+  const value = await stored(markdownKey);
+  assert.equal(isWell, value !== null);
+  return value?.data.goals ?? null;
 }
 
-test('Markdown preserves priority, counts checkboxes and skips examples', () => {
-  const goals = markdown(fixture);
-  assert.deepEqual(goals.map(g => [g.id, g.status]), [['G-007', 'open'], ['G-001', 'done']]);
-  assert.deepEqual(goals[0].tasks.map(t => t.done), [false, true]);
-  assert.equal(summary({ goals, format: 'markdown' }), '1 of 2 goals done  ·  1 open task');
+// The same for the BUILD files of goal crates.
+async function crates(builds) {
+  await site.clear();
+  const isWell = await site.refresh(github({
+    [paths.nativeGoals()]: JSON.stringify(Object.keys(builds).map(name => ({ type: 'dir', name }))),
+    ...Object.fromEntries(Object.entries(builds).map(([id, build]) => [paths.build(id), build])),
+  }));
+  const value = await stored(nativeKey);
+  assert.equal(isWell, value !== null);
+  return value?.data ?? null;
+}
+
+test('Markdown preserves priority, counts checkboxes and skips examples', async () => {
+  const list = await goals(fixture);
+  assert.deepEqual(list.map(g => [g.id, g.status]), [['G-007', 'open'], ['G-001', 'done']]);
+  assert.deepEqual(list[0].tasks.map(t => t.done), [false, true]);
+  assert.match(await text(markdown + '.svg'), />1 of 2 goals done  ·  1 open task</);
   for (const invalid of ['', fixture + '\n' + fixture, fixture.replace('open', 'typo'), '## G-001: Missing']) {
-    assert.throws(() => markdown(invalid));
+    assert.equal(await goals(invalid), null);
   }
 });
 
-test('native goals accept literal lists with comments and reject computed or ambiguous parts', () => {
-  const parse = list => rattle('arm64_branches', 'rattle_library(\n  unproved = ' + list + ',\n)');
-  assert.deepEqual(parse('["a", # pending\n "b",]').tasks.map(t => t.title), ['a', 'b']);
-  assert.equal(parse('[]').status, 'done');
+test('native goals accept literal lists with comments and reject computed or ambiguous parts', async () => {
+  const parse = async list => (await crates({ arm64_branches: 'rattle_library(\n  unproved = ' + list + ',\n)' }))?.goals[0] ?? null;
+  assert.deepEqual((await parse('["a", # pending\n "b",]')).tasks.map(t => t.title), ['a', 'b']);
+  assert.equal((await parse('[]')).status, 'done');
   for (const invalid of ['OTHER', '["x"] + MORE', '["x", "x"]', '["../outside"]', '[fn()]']) {
-    assert.throws(() => parse(invalid));
+    assert.equal(await parse(invalid), null);
   }
 });
 
 test('a single revision supplies all native goals regardless of directory order', async () => {
-  const result = await snapshot(projects[0], now, mock({
-    '/repos/disturbing/Rattled/commits/HEAD': sha,
-    ['/repos/disturbing/Rattled/contents/rattle/goals?ref=' + sha]: JSON.stringify([
+  const request = github({
+    [paths.nativeGoals()]: JSON.stringify([
       { type: 'dir', name: 'windows' }, { type: 'file', name: 'README.md' }, { type: 'dir', name: 'edit_cycle' },
     ]),
-    ['/disturbing/Rattled/' + sha + '/rattle/goals/edit_cycle/BUILD.bazel']: 'unproved = ["latency", "traits"],',
-    ['/disturbing/Rattled/' + sha + '/rattle/goals/windows/BUILD.bazel']: 'unproved = ["older"],',
-  }));
-  assert.deepEqual(result.goals.map(g => g.title), ['Edit cycle', 'Windows']);
-  assert.equal(summary(result), '2 goals  ·  3 open tasks');
-  assert.equal(result.indexedAt, now().toISOString());
-  assert.match(svg(result), /2026-12-19 01:23 UTC/);
+    [paths.build('edit_cycle')]: 'unproved = ["latency", "traits"],',
+    [paths.build('windows')]: 'unproved = ["older"],',
+  });
+  assert.equal(await site.refresh(request), true);
+  const { data } = await stored(nativeKey);
+  assert.deepEqual(data.goals.map(g => g.title), ['Edit cycle', 'Windows']);
+  assert.equal(data.indexedAt, now.toISOString());
+  const image = await text(native + '.svg');
+  assert.match(image, />2 goals  ·  3 open tasks</);
+  assert.match(image, /2026-12-19 01:23 UTC/);
+  const asked = path => 'GET https://' + path + ' rattled-roadmap ';
+  assert.deepEqual(request.asked.slice(0, 5), [
+    asked('api.github.com' + paths.nativeHead) + 'application/vnd.github.sha',
+    asked('api.github.com' + paths.nativeGoals()) + '*/*',
+    asked('raw.githubusercontent.com' + paths.build('edit_cycle')) + '*/*',
+    asked('raw.githubusercontent.com' + paths.build('windows')) + '*/*',
+    asked('api.github.com' + paths.nativeFeed) + 'application/vnd.github+json',
+  ]);
 });
 
-const head = '/repos/disturbing/rattle-cloudflare/commits/HEAD';
-const file = '/disturbing/rattle-cloudflare/' + sha + '/GOALS.md';
-const project = projects[1];
-const feed = '/repos/' + project.repo + '/releases?per_page=5';
-
 test('preview is only used on a missing file, default branch wins once merged', async () => {
-  const data = await snapshot(project, now, mock({
-    [head]: sha, [file]: 404, [head.replace('HEAD', project.preview)]: branch, [file.replace(sha, branch)]: fixture,
-  }));
+  assert.equal(await site.refresh(github({ [paths.goals()]: 404, [paths.preview]: branch, [paths.goals(branch)]: fixture })), true);
+  const { data } = await stored(markdownKey);
   assert.equal(data.sha, branch);
-  assert.equal(data.ref, project.preview);
-  assert.equal((await snapshot(project, now, mock({ [head]: sha, [file]: fixture }))).ref, 'HEAD');
+  assert.equal(data.ref, 'contributor-roadmap');
+  assert.match(await text(markdown), /Preview · contributor-roadmap/);
+  assert.equal(await site.refresh(github({ [paths.goals()]: fixture })), true);
+  assert.equal((await stored(markdownKey)).data.ref, 'HEAD');
 });
 
 test('a failed refresh never replaces the last good image', async () => {
-  let value;
-  const store = { put(key, batch) { assert.equal(key, project.repo); value = batch; } };
-  const run = source => refresh(store, project, now, mock({ [head]: sha, [file]: source, [feed]: '[]' }));
-  await run(fixture);
-  const previous = value;
-  assert.match(JSON.parse(value).image, /Parse &lt;status&gt; &amp; labels/);
-  for (const failure of [302, 429, 500, 'not goals', 'x'.repeat(131073)]) {
-    await assert.rejects(run(failure));
-    assert.equal(value, previous);
+  assert.equal(await site.refresh(github({ [paths.goals()]: fixture })), true);
+  const previous = await site.get(markdownKey);
+  assert.match(JSON.parse(previous).image, /Parse &lt;status&gt; &amp; labels/);
+  // One that leads to a good answer, which must not be followed.
+  const moved = () => new Response(null, { status: 302, headers: { location: 'https://raw.githubusercontent.com' + paths.goals(branch) } });
+  for (const failure of [moved, 429, 500, 'not goals', 'x'.repeat(131073)]) {
+    await site.clear();
+    await site.put(markdownKey, previous);
+    assert.equal(await site.refresh(github({ [paths.goals()]: failure, [paths.goals(branch)]: fixture })), false);
+    assert.equal(await site.get(markdownKey), previous);
+    // The other project is refreshed all the same.
+    assert.notEqual(await site.get(nativeKey), null);
+  }
+});
+
+test('a request that takes too long fails, before the answer or in the middle of it', async () => {
+  const stalls = [
+    () => new Promise(() => {}),
+    () => new Response(new ReadableStream({ start: controller => controller.enqueue(Buffer.from(fixture)) })),
+  ];
+  for (const stall of stalls) {
+    await site.clear();
+    assert.equal(await site.refresh(github({ [paths.goals()]: stall }), { cron: 'impatient' }), false);
+    assert.equal(await site.get(markdownKey), null);
+    assert.notEqual(await site.get(nativeKey), null);
   }
 });
 
 test('only configured GET and HEAD paths can access stored data, with escaped SVG and HTML', async () => {
-  const data = await snapshot(project, now, mock({ [head]: sha, [file]: fixture }));
-  const cached = { data, image: svg(data) };
-  let reads = 0;
-  const env = { SNAPSHOTS: { get(key) { reads++; return key === project.repo ? cached : null; } } };
-  const call = (path, method = 'GET') => worker.fetch(new Request('https://example.org/' + path, { method }), env);
-  assert.equal((await call('unlisted/repo.svg')).status, 404);
-  assert.equal((await call(project.repo, 'POST')).status, 405);
-  assert.equal(reads, 0);
-  assert.equal((await call(projects[0].repo)).status, 503);
-  const image = await call(project.repo + '.svg');
-  assert.match(image.headers.get('content-type'), /image\/svg\+xml/);
-  assert.match(image.headers.get('cache-control'), /max-age=300/);
-  assert.equal(await image.text(), cached.image);
-  assert.deepEqual(await (await call(project.repo + '.json')).json(), data);
-  const html = await (await call(project.repo)).text();
+  // Without snapshots, any path that reads one answers 503.
+  assert.equal((await read('unlisted/repo.svg')).status, 404);
+  assert.equal((await read(markdown, { method: 'POST' })).status, 405);
+  assert.equal((await read(native)).status, 503);
+  await goals(fixture);
+  const image = await read(markdown + '.svg');
+  assert.match(image.head, /content-type: image\/svg\+xml/i);
+  assert.match(image.head, /cache-control: .*max-age=300/i);
+  const { data, image: cached } = await stored(markdownKey);
+  assert.equal(image.text, cached);
+  assert.deepEqual(JSON.parse(await text(markdown + '.json')), data);
+  const html = await text(markdown);
   assert.match(html, /Parse &lt;status&gt; &amp; labels/);
   assert.doesNotMatch(html, /<status>/);
-  assert.equal(await (await call(project.repo, 'HEAD')).text(), '');
+  assert.equal((await read(markdown, { method: 'HEAD' })).text, '');
+});
+
+test('a snapshot that can’t be read gives an error that no cache keeps', async () => {
+  for (const value of ['', 'null', '{"data":{},"image":"x"}', '{"data":{"version":1']) {
+    await site.put(markdownKey, value);
+    const { status, head } = await read(markdown);
+    assert.equal(status, 500);
+    assert.match(head, /cache-control: no-store/i);
+  }
 });
 
 const grouped = [
@@ -115,9 +160,8 @@ const grouped = [
 ].join('\n');
 
 async function view(query, source = grouped, ext = '.svg') {
-  const data = await snapshot(project, now, mock({ [head]: sha, [file]: source }));
-  const request = new Request('https://example.org/' + project.repo + ext + '?' + query);
-  return (await worker.fetch(request, { SNAPSHOTS: { get: () => ({ data, image: svg(data) }) } })).text();
+  assert.notEqual(await goals(source), null);
+  return text(markdown + ext + '?' + query);
 }
 
 test('area counters preserve full denominators and escape labels even when hiding completed rows', async () => {
@@ -127,8 +171,8 @@ test('area counters preserve full denominators and escape labels even when hidin
   assert.match(image, />50%<\/text>/);
   assert.match(image, /Showing 3 of 4 goals/);
   assert.doesNotMatch(image, /Verify|<files>/);
-  assert.throws(() => markdown(grouped.replace('later', 'unplanned')));
-  assert.throws(() => markdown(grouped.replace('- group: Delivery', '- group: A\n- group: B')));
+  assert.equal(await goals(grouped.replace('later', 'unplanned')), null);
+  assert.equal(await goals(grouped.replace('- group: Delivery', '- group: A\n- group: B')), null);
 });
 
 test('timeline uses explicit status and stage, with checkbox counters optional', async () => {
@@ -154,63 +198,50 @@ test('the first ten matching goals are selected before grouping and the embed ro
 });
 
 test('a native area reports remaining work without inferring past completion', async () => {
-  const data = {
-    repo: projects[0].repo, format: 'rattle', sha, indexedAt: now().toISOString(),
-    goals: [rattle('windows', 'unproved = ["older"],'), rattle('mac', 'unproved = ["installer"],')],
-  };
-  const env = { SNAPSHOTS: { get: () => ({ data, image: svg(data) }) } };
-  const url = 'https://example.org/' + data.repo + '.svg?view=progress';
-  const image = await (await worker.fetch(new Request(url), env)).text();
+  await crates({ mac: 'unproved = ["installer"],', linux: 'unproved = ["older"],' });
+  const image = await text(native + '.svg?view=progress');
   assert.match(image, /2 open parts/);
   assert.doesNotMatch(image, /%|goals done/);
-  const hidden = await (await worker.fetch(new Request(url + '&tasks=0'), env)).text();
-  assert.doesNotMatch(hidden, /open parts|open tasks/);
+  assert.doesNotMatch(await text(native + '.svg?view=progress&tasks=0'), /open parts|open tasks/);
 });
 
 test('the renamed project can read old snapshots and refresh all embeds at once', async () => {
-  const current = 'disturbing/Rattled', old = 'disturbing/rattle';
-  const previous = {
-    version: 1, repo: old, format: 'rattle', ref: 'HEAD', sha, indexedAt: now().toISOString(),
-    goals: [rattle('windows', 'unproved = ["older"],')],
-  };
-  let cached = { data: previous, image: svg(previous) };
-  const keys = [];
-  const store = {
-    get(key) { keys.push(key); return cached; },
-    put(key, value) { keys.push(key); cached = JSON.parse(value); },
-  };
-  const call = path => worker.fetch(new Request('https://example.org/' + path), { SNAPSHOTS: store });
-  assert.equal((await call(old + '-other.svg')).status, 404);
-  assert.equal((await call(current + '/anything')).status, 404);
-  assert.deepEqual(keys, []);
+  const current = native, old = 'disturbing/rattle';
+  await crates({ windows: 'unproved = ["older"],' });
+  const { data: { releases, ...data }, image } = await stored(nativeKey);
+  const previous = { ...data, repo: old };
+  await site.put(nativeKey, JSON.stringify({ data: previous, image: image.replaceAll(current, old) }));
+  assert.equal((await read(old + '-other.svg')).status, 404);
+  assert.equal((await read(current + '/anything')).status, 404);
 
   async function checkRoutes(expected) {
+    const drawn = await text(current + '.svg');
+    assert.ok(drawn.includes(current + ' roadmap'));
     for (const repo of [current, old, 'disturbing/rattled']) {
-      assert.deepEqual(await (await call(repo + '.json')).json(), expected);
-      assert.equal(await (await call(repo + '.svg')).text(), svg(expected));
-      const image = await (await call(repo + '.svg?view=progress')).text();
-      assert.ok(image.includes(current));
-      const page = await (await call(repo + '?group=1')).text();
+      assert.deepEqual(JSON.parse(await text(repo + '.json')), expected);
+      assert.equal(await text(repo + '.svg'), drawn);
+      assert.ok((await text(repo + '.svg?view=progress')).includes(current));
+      const page = await text(repo + '?group=1');
       assert.ok(page.includes('https://github.com/' + current + '/tree/' + expected.sha));
       assert.ok(page.includes('/' + current + '.svg?group=1'));
     }
   }
   await checkRoutes({ ...previous, repo: current });
-  assert.equal(cached.data.repo, old);
-  const route = '/repos/' + current + '/commits/HEAD';
-  await assert.rejects(refresh(store, projects[0], now, mock({ [route]: 301 })), /GitHub HTTP 301/);
-  assert.equal(cached.data, previous);
-  const next = await refresh(store, projects[0], now, mock({
-    [route]: branch,
-    ['/repos/' + current + '/releases?per_page=5']: '[]',
-    ['/repos/' + current + '/contents/rattle/goals?ref=' + branch]: '[{"type":"dir","name":"windows"}]',
-    ['/' + current + '/' + branch + '/rattle/goals/windows/BUILD.bazel']: 'unproved = ["older", "extra"],',
-  }));
+  assert.equal((await stored(nativeKey)).data.repo, old);
+  assert.equal(await site.refresh(github({ [paths.nativeHead]: 301 })), false);
+  assert.deepEqual((await stored(nativeKey)).data, previous);
+  assert.equal(await site.refresh(github({
+    [paths.nativeHead]: branch,
+    [paths.nativeGoals(branch)]: '[{"type":"dir","name":"windows"}]',
+    [paths.build('windows', branch)]: 'unproved = ["older", "extra"],',
+  })), true);
+  const next = (await stored(nativeKey)).data;
   assert.equal(next.sha, branch);
   assert.equal(next.repo, current);
   assert.equal(next.goals[0].tasks.length, 2);
+  assert.equal(next.goals[0].group, 'Targets');
   await checkRoutes(next);
-  assert.deepEqual([...new Set(keys)], [old]);
+  assert.equal(await site.get(current), null);
 });
 
 function release(tag, day, extra = {}) {
@@ -222,32 +253,25 @@ test('the release feed orders published versions by date and only uses previews 
     release('v2', 12, { name: 'v2', body: '## Changes\n- **Ship** [docs](url)' }),
     release('v4', 14), release('v3', 13), release('v1', 11), release('v5', 15, { prerelease: true }),
   ];
-  const list = await recentReleases(project, mock({ [feed]: JSON.stringify(entries) }));
-  assert.deepEqual(list.map(r => r.tag), ['v4', 'v3', 'v2']);
-  assert.equal(list[0].title, 'New features');
-  assert.equal(list[2].title, 'Ship docs');
   const previews = [
     release('compiler-build', 17), release('toolchain-draft', 16, { draft: true }),
     release('toolchain-incomplete', 15, { published_at: null }),
     release('toolchain-abc1234', 14, { prerelease: true, name: 'Windows (abc1234), with -O3' }),
   ];
-  const native = await recentReleases(projects[0], mock({
-    ['/repos/' + projects[0].repo + '/releases?per_page=5']: JSON.stringify(previews),
-  }));
-  assert.deepEqual(native, [{ tag: 'toolchain-abc1234', title: 'Windows, with -O3',
+  assert.equal(await site.refresh(github({ [paths.feed]: JSON.stringify(entries), [paths.nativeFeed]: JSON.stringify(previews) })), true);
+  const list = (await stored(markdownKey)).data.releases;
+  assert.deepEqual(list.map(r => r.tag), ['v4', 'v3', 'v2']);
+  assert.equal(list[0].title, 'New features');
+  assert.equal(list[2].title, 'Ship docs');
+  assert.deepEqual((await stored(nativeKey)).data.releases, [{ tag: 'toolchain-abc1234', title: 'Windows, with -O3',
     publishedAt: '2026-12-14T23:10:00.000Z', prerelease: true }]);
 });
 
 test('the cached image, layout controls, project links and README share the release selection', async () => {
-  let cached;
   const entries = [release('v3', 13, { name: 'v3 · Faster <builds> & tools' }), release('v2', 12), release('v1', 11)];
-  const store = {
-    put(key, value) { cached = JSON.parse(value); },
-    get() { return cached; },
-  };
-  await refresh(store, project, now, mock({ [head]: sha, [file]: fixture, [feed]: JSON.stringify(entries) }));
-  const get = async path => (await worker.fetch(new Request('https://example.org/' + project.repo + path),
-    { SNAPSHOTS: store })).text();
+  assert.equal(await site.refresh(github({ [paths.goals()]: fixture, [paths.feed]: JSON.stringify(entries) })), true);
+  const cached = await stored(markdownKey);
+  const get = path => text(markdown + path);
   const latest = await get('.svg');
   assert.equal(latest, cached.image);
   assert.match(latest, /Faster &lt;builds&gt; &amp; tools/);
@@ -256,7 +280,6 @@ test('the cached image, layout controls, project links and README share the rele
   assert.equal(await get('.svg?releases=999'), latest);
   const off = await get('.svg?releases=0');
   assert.doesNotMatch(off, /Released|v3|Faster/);
-  assert.equal(off, svg({ ...cached.data, releases: [] }));
   for (const layout of ['list', 'progress', 'timeline']) {
     const image = await get('.svg?view=' + layout + '&releases=3');
     assert.match(image, />v3<.*>v2<.*>v1</s);
@@ -267,9 +290,10 @@ test('the cached image, layout controls, project links and README share the rele
   assert.match(html, /name="view" value="progress" checked/);
   assert.match(html, /name="releases" value="3" checked/);
   assert.ok(html.includes('/disturbing/Rattled?view=progress&amp;releases=3'));
-  assert.ok(html.includes('.svg?view=progress&amp;releases=3)](https://example.org/' + project.repo + '?view=progress&amp;releases=3)'));
+  assert.ok(html.includes('.svg?view=progress&amp;releases=3)](http://roadmap.rattled.dev/' + markdown + '?view=progress&amp;releases=3)'));
   assert.equal(JSON.parse(await get('.json?releases=0')).releases.length, 3);
   cached.data.goals = cached.data.goals.filter(g => g.status === 'done');
+  await site.put(markdownKey, JSON.stringify(cached));
   const compact = await get('.svg?hideDone=1');
   assert.match(compact, /1 of 1 goals done/);
   assert.match(compact, />v3</);
@@ -278,9 +302,9 @@ test('the cached image, layout controls, project links and README share the rele
 
 test('an unavailable release feed still publishes fresh goals without an empty release row', async () => {
   for (const response of [503, 'invalid JSON', 'x'.repeat(131073), '[]']) {
-    let saved;
-    await refresh({ put(key, value) { saved = JSON.parse(value); } }, project, now,
-      mock({ [head]: sha, [file]: fixture, [feed]: response }));
+    await site.clear();
+    assert.equal(await site.refresh(github({ [paths.goals()]: fixture, [paths.feed]: response })), true);
+    const saved = await stored(markdownKey);
     assert.deepEqual(saved.data.releases, []);
     assert.match(saved.image, /1 of 2 goals done/);
     assert.doesNotMatch(saved.image, /Released|Preview/);

@@ -53,7 +53,7 @@ from the [Rattle Foundation README](https://github.com/rattle-foundation/rattle#
 ## Add a project
 
 1. Put [GOALS.md](FORMAT.md) on your public repository’s default branch, or use Rattle goal crates.
-2. Add an entry to [src/projects.mjs](src/projects.mjs), such as `{ repo: 'owner/name', format: 'markdown' }`.
+2. Add an entry to [src/projects.rs](src/projects.rs), such as `Project { repo: "owner/name", ..PROJECT }`.
 3. Run the tests and check the preview locally. Open a PR linking the goals and your project’s open source license.
 
 A maintainer reviews the source and deploys the updated list. No GitHub app, webhook or Cloudflare account is needed to embed a registered project. Unknown projects return 404. The hosted service has a [small polling budget](COSTS.md).
@@ -70,7 +70,7 @@ Each refresh checks the first five entries in GitHub Releases. The indexer
 skips drafts, prefers stable releases and labels prereleases as previews when
 there are no stable matches. It sorts by publication date and saves up to three
 summaries in `releases`. Titles fall back to a line of release notes. A project
-can set `releasePrefix` to filter tags, as Rattled does for toolchains. If the
+can set `release_prefix` to filter tags, as Rattled does for toolchains. If the
 feed is empty or unavailable, the image shows goals alone.
 
 Readers never trigger GitHub requests. The Worker caches KV reads and sends a
@@ -81,7 +81,10 @@ the project returns 503. Check the timestamp on the card for freshness.
 
 ## Local development
 
-Use Node.js 22.19 or later. The tests use in-memory fixtures.
+The Worker is [src/main.rs](src/main.rs), in [Rattle](https://github.com/disturbing/rattle), and is built with
+[rattle-cloudflare](https://github.com/disturbing/rattle-cloudflare). Use Node.js 22.19 or later on a
+[system that its compiler runs on](https://github.com/disturbing/rattle-cloudflare#quickstart).
+The first build downloads the compiler. The tests run the Worker in local workerd with a made-up GitHub.
 
 ```sh
 npm ci
@@ -89,6 +92,11 @@ npm test
 npm run deploy:check
 npm run dev
 ```
+
+[test/same.test.mjs](test/same.test.mjs) also runs the last JavaScript version of this Worker, from git, and checks that
+both store and answer the same bytes, apart from the difference that it names. `SEED=7 ROUNDS=1000 npm test` tries other inputs.
+[src/entry.mjs](src/entry.mjs) is the only JavaScript in the Worker besides the host of rattle-cloudflare: it gives each
+request to GitHub 15 seconds and refuses redirects.
 
 Trigger one local sync in another terminal, adjusting the port to Wrangler's URL.
 This reads public GitHub files and writes only to local KV.
@@ -98,14 +106,22 @@ curl 'http://localhost:8787/cdn-cgi/handler/scheduled'
 open http://localhost:8787/  # or visit in your browser
 ```
 
-To inspect the bulk KV payload without writing to KV, run `npm run --silent index`.
+To inspect the bulk KV payload without writing to KV, run `npm run --silent index`. It builds the Worker
+and runs its cron handler once in local workerd, on a KV namespace in memory.
+
+### What is proved
+
+`npm run check` proves that the Worker's Rattle source never panics and has no undefined behavior, whatever a request, KV or
+GitHub gives it, under the assumptions that it prints. It is optional, needs an Apple silicon Mac or x86-64 Linux and about 3 GB for the [recorded proofs](https://github.com/disturbing/rattle-cloudflare/blob/v0.27.0/docs/guide.md#check-your-worker),
+and CI doesn't run it. It does not cover the WebAssembly that is deployed, src/entry.mjs, the JavaScript host or Cloudflare. It
+does not say that the pages, images or snapshots are right: that is what the tests are for.
 
 ## Self-host
 
 Create a namespace with `npx wrangler kv namespace create roadmap-snapshots`.
 Replace the binding ID and custom domain in [wrangler.jsonc](wrangler.jsonc) with
-your own. Adjust the branding in [src/render.mjs](src/render.mjs) and
-[src/page.mjs](src/page.mjs), then run `npm run deploy`.
+your own. Adjust the branding in [src/render.rs](src/render.rs) and
+[src/page.rs](src/page.rs), then run `npm run deploy`.
 To seed the namespace before the first cron tick, run the following from the checkout.
 
 ```sh

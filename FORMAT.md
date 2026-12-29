@@ -51,7 +51,7 @@ Use `format: 'markdown'` for a root-level file on the default branch.
   the first unfinished goal in the selection, or a completed one if all are
   done. Area and project totals always cover the entire snapshot.
   Timeline stage counts refer to visible goals.
-- For native crates, optional `groups` in [the registry](src/projects.mjs)
+- For native crates, optional `groups` in [the registry](src/projects.rs)
   maps crate IDs to display areas. Only editors assign areas. Open parts and
   goal names come from the project itself.
 
