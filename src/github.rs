@@ -83,15 +83,22 @@ pub fn snapshot(project: &Project) -> Result<Snapshot, Error> {
             goals::markdown(&body.unwrap_or(String::new()))?
         }
         Format::Rattle => {
-            let listing = required(&format!("https://api.github.com/repos/{repo}/contents/rattle/goals?ref={sha}"), "*/*")?;
-            let mut goals = Vec::new();
-            for id in crates(&listing)?.iter() {
-                let build = required(&format!("{raw}/{sha}/rattle/goals/{id}/BUILD.bazel"), "*/*")?;
-                let mut goal = goals::rattle(id, &build)?;
-                if let Some((_, group)) = project.groups.iter().find(|(name, _)| name == id) {
+            // Only a missing index denotes a pre-migration revision. Keep the last snapshot on other errors.
+            let mut goals = if let Some(index) = get(&format!("{raw}/{sha}/roadmap.json"), "*/*", true)? {
+                goals::source(&index)?
+            } else {
+                let listing = required(&format!("https://api.github.com/repos/{repo}/contents/rattle/goals?ref={sha}"), "*/*")?;
+                let mut old = Vec::new();
+                for id in crates(&listing)?.iter() {
+                    let build = required(&format!("{raw}/{sha}/rattle/goals/{id}/BUILD.bazel"), "*/*")?;
+                    old.push(goals::rattle(id, &build)?);
+                }
+                old
+            };
+            for goal in goals.iter_mut() {
+                if let Some((_, group)) = project.groups.iter().find(|(name, _)| *name == goal.id.as_str()) {
                     goal.set_group(group);
                 }
-                goals.push(goal);
             }
             goals
         }

@@ -6,6 +6,7 @@ use worker::{Error, JsonRef};
 pub struct Task {
     pub title: String,
     pub done: bool,
+    pub source: String,
 }
 
 /// Texts that are empty are left out of the JSON.
@@ -106,7 +107,7 @@ impl Snapshot {
             goal.set_group(text(item, "group").unwrap_or(""));
             goal.set_stage(text(item, "stage").unwrap_or(""));
             for task in list(item, "tasks") {
-                goal.tasks.push(Task { title: String::from(text(task, "title")?), done: is_true(task, "done") });
+                goal.tasks.push(Task { title: String::from(text(task, "title")?), done: is_true(task, "done"), source: String::from(text(task, "source").unwrap_or("")) });
             }
             goals.push(goal);
         }
@@ -141,6 +142,9 @@ fn write_goal(out: &mut String, start: &str, goal: &Goal, is_native: bool) {
     out.push_str(",\"tasks\":[");
     for (index, task) in goal.tasks.iter().enumerate() {
         member(out, if index == 0 { "{" } else { ",{" }, "title", &task.title);
+        if !task.source.is_empty() {
+            member(out, ",", "source", &task.source);
+        }
         out.push_str(if task.done { ",\"done\":true}" } else { ",\"done\":false}" });
     }
     out.push(']');

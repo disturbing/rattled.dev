@@ -77,8 +77,9 @@ test('a single revision supplies all native goals regardless of directory order'
   assert.match(image, />2 goals  ·  3 open tasks</);
   assert.match(image, /2026-12-19 01:23 UTC/);
   const asked = path => 'GET https://' + path + ' rattled-roadmap ';
-  assert.deepEqual(request.asked.slice(0, 5), [
+  assert.deepEqual(request.asked.slice(0, 6), [
     asked('api.github.com' + paths.nativeHead) + 'application/vnd.github.sha',
+    asked('raw.githubusercontent.com' + paths.index()) + '*/*',
     asked('api.github.com' + paths.nativeGoals()) + '*/*',
     asked('raw.githubusercontent.com' + paths.build('edit_cycle')) + '*/*',
     asked('raw.githubusercontent.com' + paths.build('windows')) + '*/*',
@@ -308,5 +309,23 @@ test('an unavailable release feed still publishes fresh goals without an empty r
     assert.deepEqual(saved.data.releases, []);
     assert.match(saved.image, /1 of 2 goals done/);
     assert.doesNotMatch(saved.image, /Released|Preview/);
+  }
+});
+
+test('source parts use pinned links, preserve gates and reject an invalid index without replacing the cache', async () => {
+  const base = { id: 'windows.older', title: '<older>', gate: 'person', file: 'backend/goals.rt', line: 8, claim: 'claim.windows.older' };
+  const small = { ...base, id: 'small.G-011', claim: 'claim.small.G-011', gate: 'paused' };
+  const load = (parts, version = 1) => github({ [paths.index()]: JSON.stringify({ version, parts }) });
+  const request = load([base, small, { ...base, id: 'skip.me', claim: 'claim.skip.me', gate: 'excluded' }]);
+  assert.equal(await site.refresh(request), true);
+  assert.equal(request.asked.some(it => it.includes(paths.nativeGoals())), false);
+  const before = await stored(nativeKey);
+  assert.deepEqual(before.data.goals.map(g => [g.id, g.status]), [['windows', 'open'], ['small', 'paused']]);
+  const html = await text(native);
+  assert.ok(html.includes('/blob/' + sha + '/backend/goals.rt#L8'));
+  assert.ok(html.includes('&lt;older&gt; (human review)'));
+  for (const invalid of [load([base, base]), load([base], 2), load([{ ...base, file: '../outside.rt' }]), github({ [paths.index()]: 500 })]) {
+    assert.equal(await site.refresh(invalid), false);
+    assert.deepEqual(await stored(nativeKey), before);
   }
 });

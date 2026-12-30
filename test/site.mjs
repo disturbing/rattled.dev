@@ -62,6 +62,7 @@ export const paths = {
   goals: (at = sha) => '/' + markdown + '/' + at + '/GOALS.md',
   feed: '/repos/' + markdown + '/releases?per_page=5',
   nativeHead: '/repos/' + native + '/commits/HEAD',
+  index: (at = sha) => '/' + native + '/' + at + '/roadmap.json',
   nativeGoals: (at = sha) => '/repos/' + native + '/contents/rattle/goals?ref=' + at,
   build: (id, at = sha) => '/' + native + '/' + at + '/rattle/goals/' + id + '/BUILD.bazel',
   nativeFeed: '/repos/' + native + '/releases?per_page=5',
@@ -72,7 +73,7 @@ export const paths = {
 export function github(answers = {}) {
   const all = {
     [paths.head]: sha, [paths.goals()]: '## G-001: Ship\n- status: open', [paths.feed]: '[]',
-    [paths.nativeHead]: sha, [paths.nativeGoals()]: '[]', [paths.nativeFeed]: '[]', ...answers,
+    [paths.nativeHead]: sha, [paths.index()]: 404, [paths.index(branch)]: 404, [paths.nativeGoals()]: '[]', [paths.nativeFeed]: '[]', ...answers,
   };
   const asked = [];
   const answer = request => {

@@ -2,7 +2,7 @@
 
 use crate::snapshot::{Goal, Task};
 use crate::text::{ends_line, first_line, is_space, lines, trim};
-use worker::Error;
+use worker::{Error, JsonRef};
 
 pub fn wrong(why: &str, what: &str) -> Error {
     Error(format!("{why}{what}"))
@@ -94,7 +94,7 @@ fn task(line: &str) -> Option<Task> {
     if title.is_empty() || !matches!(mark, " " | "x" | "X") {
         return None;
     }
-    Some(Task { title: String::from(title), done: mark != " " })
+    Some(Task { title: String::from(title), done: mark != " ", source: String::new() })
 }
 
 fn is_word(text: &str) -> bool {
@@ -122,7 +122,7 @@ pub fn rattle(id: &str, build: &str) -> Result<Goal, Error> {
             let Some(title) = quoted(trim(entry)) else {
                 return Err(wrong("Invalid part in ", id));
             };
-            tasks.push(Task { title: String::from(title), done: false });
+            tasks.push(Task { title: String::from(title), done: false, source: String::new() });
         }
     }
     let mut titles: Vec<&str> = tasks.iter().map(|task| task.title.as_str()).collect();
@@ -207,4 +207,56 @@ fn list(text: &str) -> Option<(&str, &str)> {
     let (list, tail) = text.split_once(']')?;
     let tail = tail.trim_start_matches(is_space);
     if tail.starts_with(',') || tail.starts_with(')') { Some((list, tail)) } else { None }
+}
+
+/// Convert the source index to the site's snapshot. No executable check or URL comes from it.
+pub fn source(text: &str) -> Result<Vec<Goal>, Error> {
+    let index = JsonRef::parse(text)?;
+    if !matches!(index.get("version"), Some(JsonRef::Number(n)) if *n == "1") {
+        return Err(wrong("Unsupported source roadmap version", ""));
+    }
+    let Some(JsonRef::List(rows)) = index.get("parts") else {
+        return Err(wrong("Missing source roadmap parts", ""));
+    };
+    let mut result: Vec<Goal> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    for row in rows.iter() {
+        let read = |key: &str| row.get(key).and_then(|value| value.as_text()).unwrap_or("");
+        let id = read("id");
+        let Some((group, part)) = id.split_once('.') else { return Err(wrong("Bad part ", id)) };
+        let small = part.strip_prefix("G-").is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()));
+        let file = read("file");
+        let gate = read("gate");
+        let Some(JsonRef::Number(line)) = row.get("line") else { return Err(wrong("Missing source line ", id)) };
+        if !is_identifier(group) || !(if group == "small" { small } else { is_identifier(part) })
+            || seen.iter().any(|key| key == id) || read("claim") != format!("claim.{id}")
+            || !file.ends_with(".rt") || file.split('/').any(|it| matches!(it, "" | "." | ".."))
+            || !file.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._/".contains(&b))
+            || !line.parse::<u32>().is_ok_and(|n| n > 0)
+            || !matches!(gate, "open" | "person" | "paused" | "excluded") || trim(read("title")).is_empty()
+        {
+            return Err(wrong("Invalid source part ", id));
+        }
+        seen.push(String::from(id));
+        if gate == "excluded" {
+            continue;
+        }
+        if !result.iter().any(|g| g.id == group) {
+            let mut goal = Goal::new(group, &name(group));
+            goal.set_status("paused");
+            result.push(goal);
+        }
+        if let Some(goal) = result.iter_mut().find(|g| g.id == group) {
+            if gate != "paused" {
+                goal.status = String::from("open");
+            }
+            let suffix = match gate { "person" => " (human review)", "paused" => " (paused)", _ => "" };
+            goal.tasks.push(Task {
+                title: format!("{part} · {}{suffix}", read("title")),
+                done: false,
+                source: format!("{file}#L{line}"),
+            });
+        }
+    }
+    Ok(result)
 }

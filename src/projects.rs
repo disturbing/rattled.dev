@@ -33,7 +33,7 @@ pub static PROJECTS: &[Project] = &[
         release_prefix: "toolchain-",
         // Keep old embeds and the last good snapshot available across the rename.
         storage_key: Some("disturbing/rattle"), aliases: &["disturbing/rattle", "disturbing/rattled"],
-        // Display categories only. Open parts always come from the upstream BUILD.bazel.
+        // Display categories only. Open parts come from the pinned project revision.
         groups: &[
             ("arm64_branches", "Targets"), ("windows", "Targets"),
             ("edit_cycle", "Compiler"), ("split_derives", "Compiler"),
