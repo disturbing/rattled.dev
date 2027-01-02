@@ -52,7 +52,7 @@ from the [Rattle Foundation README](https://github.com/rattle-foundation/rattle#
 
 ## Add a project
 
-1. Put [GOALS.md](FORMAT.md) on your public repository’s default branch, or use Rattle goal crates.
+1. Publish [GOALS.md](FORMAT.md) or a [generated Rattle roadmap](FORMAT.md#rattle-source-index) on your public repository’s default branch.
 2. Add an entry to [src/projects.rs](src/projects.rs), such as `Project { repo: "owner/name", ..PROJECT }`.
 3. Run the tests and check the preview locally. Open a PR linking the goals and your project’s open source license.
 
@@ -63,7 +63,10 @@ A maintainer reviews the source and deploys the updated list. No GitHub app, web
 A Cloudflare Cron Trigger runs at 00:17, 06:17, 12:17 and 18:17 UTC.
 The Worker resolves the default branch to a commit, reads the goals at that SHA
 and stores the JSON and rendered SVG together in one KV value per project.
-The Cloudflare integration can use a preview branch while its first GOALS.md is awaiting merge.
+Rattled provides a compiler-generated `roadmap.json`. Each part links to its
+package declaration at the indexed commit. An empty index clears completed
+work from the card. Only a missing index (HTTP 404) selects the older goal
+crates. The Cloudflare integration can use a preview branch while its first GOALS.md is awaiting merge.
 The default branch takes precedence as soon as the file appears.
 
 Each refresh checks the first five entries in GitHub Releases. The indexer

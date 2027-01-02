@@ -72,6 +72,7 @@ pub fn snapshot(project: &Project) -> Result<Snapshot, Error> {
     let raw = format!("https://raw.githubusercontent.com/{repo}");
     let mut branch = "HEAD";
     let mut sha = resolve(repo, branch)?;
+    let mut source_index = false;
     let goals = match project.format {
         Format::Markdown => {
             let mut body = get(&format!("{raw}/{sha}/GOALS.md"), "*/*", project.preview.is_some())?;
@@ -83,15 +84,23 @@ pub fn snapshot(project: &Project) -> Result<Snapshot, Error> {
             goals::markdown(&body.unwrap_or(String::new()))?
         }
         Format::Rattle => {
-            let listing = required(&format!("https://api.github.com/repos/{repo}/contents/rattle/goals?ref={sha}"), "*/*")?;
-            let mut goals = Vec::new();
-            for id in crates(&listing)?.iter() {
-                let build = required(&format!("{raw}/{sha}/rattle/goals/{id}/BUILD.bazel"), "*/*")?;
-                let mut goal = goals::rattle(id, &build)?;
-                if let Some((_, group)) = project.groups.iter().find(|(name, _)| name == id) {
+            // Only a missing index denotes a pre-migration revision. Keep the last snapshot on other errors.
+            let mut goals = if let Some(index) = get(&format!("{raw}/{sha}/roadmap.json"), "*/*", true)? {
+                source_index = true;
+                goals::source(&index)?
+            } else {
+                let listing = required(&format!("https://api.github.com/repos/{repo}/contents/rattle/goals?ref={sha}"), "*/*")?;
+                let mut old = Vec::new();
+                for id in crates(&listing)?.iter() {
+                    let build = required(&format!("{raw}/{sha}/rattle/goals/{id}/BUILD.bazel"), "*/*")?;
+                    old.push(goals::rattle(id, &build)?);
+                }
+                old
+            };
+            for goal in goals.iter_mut() {
+                if let Some((_, group)) = project.groups.iter().find(|(name, _)| *name == goal.id.as_str()) {
                     goal.set_group(group);
                 }
-                goals.push(goal);
             }
             goals
         }
@@ -102,7 +111,7 @@ pub fn snapshot(project: &Project) -> Result<Snapshot, Error> {
     let now = now.as_secs().saturating_mul(1000).saturating_add(now.subsec_millis() as u64);
     Ok(Snapshot {
         repo: String::from(repo), format: project.format, sha, branch: String::from(branch), indexed_at: iso_time(now),
-        goals, releases: Vec::new(),
+        goals, source_index, releases: Vec::new(),
     })
 }
 

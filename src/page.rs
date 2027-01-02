@@ -65,15 +65,18 @@ fn releases(options: &Options) -> &'static str {
     }
 }
 
-fn article(goal: &Goal, tree: &str, is_native: bool) -> String {
+fn article(goal: &Goal, tree: &str, is_native: bool, source_link: &str) -> String {
     let folder = format!("{tree}/rattle/goals/{}", goal.id);
-    let link = if is_native { folder.clone() } else { format!("{tree}/GOALS.md") };
+    let link = if is_native && goal.tasks.iter().all(|t| t.source.is_empty()) { folder.as_str() } else { source_link };
     let mut tasks = String::new();
     if !goal.tasks.is_empty() {
         tasks.push_str("<ul>");
         for task in goal.tasks.iter() {
             tasks.push_str("<li>");
-            if is_native {
+            if is_native && !task.source.is_empty() {
+                let blob = tree.replace("/tree/", "/blob/");
+                tasks.push_str(&format!(r#"<a href="{blob}/{}">{}</a>"#, escape(&task.source), escape(&task.title)));
+            } else if is_native {
                 tasks.push_str(&format!(r#"<a href="{folder}/src/{0}.rt">{0}</a>"#, task.title));
             } else {
                 tasks.push_str(&task_text(task));
@@ -109,16 +112,25 @@ pub fn page(data: &Snapshot, origin: &str, options: &Options) -> String {
     let grouped = checked(options.grouped || is_progress);
     let fixed = if is_progress { "disabled" } else { "" };
     let (top, hide_done, tasks) = (checked(options.top), checked(options.hide_done), checked(options.tasks));
-    let folder = if is_native { "rattle/goals" } else { "GOALS.md" };
+    let source = data.source_index || data.goals.iter().any(|g| g.tasks.iter().any(|t| !t.source.is_empty()));
+    let source_link = if source {
+        format!("{github}/blob/{}/ROADMAP.md", data.sha)
+    } else if is_native {
+        format!("{tree}/rattle/goals")
+    } else {
+        format!("{tree}/GOALS.md")
+    };
     let branch = if data.branch == "HEAD" { String::from("Default branch") } else { format!("Preview · {}", escape(&data.branch)) };
-    let explanation = if is_native {
+    let explanation = if source {
+        "Open parts come from package source. Check review gates and live claim branches before picking up work."
+    } else if is_native {
         "Open parts come from each crate’s unproved list. Check claim branches before picking up work."
     } else {
         "Goal status comes from GOALS.md. Task counts include only explicit checkboxes."
     };
     let mut goals = String::new();
     for goal in data.goals.iter() {
-        goals.push_str(&article(goal, &tree, is_native));
+        goals.push_str(&article(goal, &tree, is_native, &source_link));
     }
     let (summary, sha, commit, indexed) = (summary(data, true), &data.sha, start(&data.sha), minute(&data.indexed_at));
     format!(r##"<!doctype html>
@@ -151,7 +163,7 @@ pub fn page(data: &Snapshot, origin: &str, options: &Options) -> String {
 </section>
 <section class="source">
     <h3>Source</h3>
-    <a href="{tree}/{folder}">{repo} ↗</a>
+    <a href="{source_link}">{repo} ↗</a>
     <p class="small">{branch} · <a href="{github}/commit/{sha}">{commit}</a></p>
     <a href="{github}/releases">Release notes ↗</a>
     <p class="small">Indexed {indexed} UTC</p>

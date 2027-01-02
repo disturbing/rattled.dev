@@ -55,6 +55,12 @@ Use `format: 'markdown'` for a root-level file on the default branch.
   maps crate IDs to display areas. Only editors assign areas. Open parts and
   goal names come from the project itself.
 
+## Rattle source index
+
+For a registered Rattle project, the worker reads `roadmap.json` from the resolved commit. Version 1 contains a `parts` array. Each part carries its stable ID, claim base, title, gate, package file and one-based line number. The worker groups parts by goal, marks human and paused work, omits excluded entries and links each displayed part to that revision. A source entry never grants a claim.
+
+A missing index (HTTP 404) selects the older reader below. A failed download or malformed index leaves the last good snapshot intact. A registry entry is still required for every public project.
+
 ## Rattle goal crates
 
 Use `format: 'rattle'` for [Rattle's native convention](https://github.com/disturbing/Rattled/blob/main/skills/goals/SKILL.md).
@@ -80,4 +86,8 @@ completion percentage. Goals sort by directory name.
 The versioned public object has `version` (1), `repo`, `format`, `ref` (`HEAD`
 or a configured preview branch), `sha`, `indexedAt` (UTC ISO 8601) and `goals`.
 Every goal has `id`, `title`, `status` and `tasks`. Fields `group` and `stage` are optional. Each task has `title` and
-a boolean `done`. See [the current snapshot](https://roadmap.rattled.dev/disturbing/Rattled.json).
+a boolean `done`. A snapshot from a generated roadmap also has
+`sourceIndex: true`, even when there are no visible parts. Its tasks include
+`source`, the package file and line relative to the indexed commit, for example
+`rattle/compiler/backend/windows/goals.rt#L8`.
+See [the current snapshot](https://roadmap.rattled.dev/disturbing/Rattled.json).

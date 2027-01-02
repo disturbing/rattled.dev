@@ -6,6 +6,7 @@ use worker::{Error, JsonRef};
 pub struct Task {
     pub title: String,
     pub done: bool,
+    pub source: String,
 }
 
 /// Texts that are empty are left out of the JSON.
@@ -67,6 +68,8 @@ pub struct Snapshot {
     pub branch: String,
     pub indexed_at: String,
     pub goals: Vec<Goal>,
+    /// Remember the source even if the index is empty or every part is excluded.
+    pub source_index: bool,
     pub releases: Vec<Release>,
 }
 
@@ -79,6 +82,9 @@ impl Snapshot {
         let mut out = String::from("{\"version\":1");
         member(&mut out, ",", "repo", &self.repo);
         member(&mut out, ",", "format", if self.is_native() { "rattle" } else { "markdown" });
+        if self.source_index {
+            out.push_str(",\"sourceIndex\":true");
+        }
         member(&mut out, ",", "sha", &self.sha);
         member(&mut out, ",", "ref", &self.branch);
         member(&mut out, ",", "indexedAt", &self.indexed_at);
@@ -106,7 +112,7 @@ impl Snapshot {
             goal.set_group(text(item, "group").unwrap_or(""));
             goal.set_stage(text(item, "stage").unwrap_or(""));
             for task in list(item, "tasks") {
-                goal.tasks.push(Task { title: String::from(text(task, "title")?), done: is_true(task, "done") });
+                goal.tasks.push(Task { title: String::from(text(task, "title")?), done: is_true(task, "done"), source: String::from(text(task, "source").unwrap_or("")) });
             }
             goals.push(goal);
         }
@@ -126,6 +132,7 @@ impl Snapshot {
             branch: String::from(text(&data, "ref")?),
             indexed_at: String::from(text(&data, "indexedAt")?),
             goals,
+            source_index: is_true(&data, "sourceIndex"),
             releases,
         })
     }
@@ -141,6 +148,9 @@ fn write_goal(out: &mut String, start: &str, goal: &Goal, is_native: bool) {
     out.push_str(",\"tasks\":[");
     for (index, task) in goal.tasks.iter().enumerate() {
         member(out, if index == 0 { "{" } else { ",{" }, "title", &task.title);
+        if !task.source.is_empty() {
+            member(out, ",", "source", &task.source);
+        }
         out.push_str(if task.done { ",\"done\":true}" } else { ",\"done\":false}" });
     }
     out.push(']');

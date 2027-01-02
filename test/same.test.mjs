@@ -37,7 +37,10 @@ async function sameRefresh(answers, options) {
   const requests = [github(answers), github(answers)];
   const [before, now] = await Promise.all([old.refresh(requests[0], options), site.refresh(requests[1], options)]);
   assert.equal(now, before);
-  assert.deepEqual(requests[1].asked, requests[0].asked);
+  // A 404 on the new index is the only additional request for a legacy revision.
+  const extra = requests[1].asked.filter(it => it.includes('/roadmap.json '));
+  assert.ok(extra.length <= 1);
+  assert.deepEqual(requests[1].asked.filter(it => !extra.includes(it)), requests[0].asked);
   for (const key of [markdownKey, nativeKey]) {
     const [before, now] = await both(it => it.get(key));
     assert.equal(now, whole(before));

@@ -77,8 +77,9 @@ test('a single revision supplies all native goals regardless of directory order'
   assert.match(image, />2 goals  ·  3 open tasks</);
   assert.match(image, /2026-12-19 01:23 UTC/);
   const asked = path => 'GET https://' + path + ' rattled-roadmap ';
-  assert.deepEqual(request.asked.slice(0, 5), [
+  assert.deepEqual(request.asked.slice(0, 6), [
     asked('api.github.com' + paths.nativeHead) + 'application/vnd.github.sha',
+    asked('raw.githubusercontent.com' + paths.index()) + '*/*',
     asked('api.github.com' + paths.nativeGoals()) + '*/*',
     asked('raw.githubusercontent.com' + paths.build('edit_cycle')) + '*/*',
     asked('raw.githubusercontent.com' + paths.build('windows')) + '*/*',
@@ -308,5 +309,57 @@ test('an unavailable release feed still publishes fresh goals without an empty r
     assert.deepEqual(saved.data.releases, []);
     assert.match(saved.image, /1 of 2 goals done/);
     assert.doesNotMatch(saved.image, /Released|Preview/);
+  }
+});
+
+test('source parts use pinned links, preserve gates and reject an invalid index without replacing the cache', async () => {
+  const base = { id: 'windows.older', title: '<older>', gate: 'person', file: 'backend/goals.rt', line: 8, claim: 'claim.windows.older' };
+  const small = { ...base, id: 'small.G-011', claim: 'claim.small.G-011', gate: 'paused' };
+  const load = (parts, version = 1) => github({ [paths.index()]: JSON.stringify({ version, parts }) });
+  const request = load([base, small, { ...base, id: 'skip.me', claim: 'claim.skip.me', gate: 'excluded' }]);
+  assert.equal(await site.refresh(request), true);
+  assert.equal(request.asked.some(it => it.includes(paths.nativeGoals())), false);
+  const before = await stored(nativeKey);
+  assert.deepEqual(before.data.goals.map(g => [g.id, g.status]), [['windows', 'open'], ['small', 'paused']]);
+  const html = await text(native);
+  assert.ok(html.includes('/blob/' + sha + '/backend/goals.rt#L8'));
+  assert.ok(html.includes('&lt;older&gt; (human review)'));
+  for (const invalid of [load([base, base]), load([base], 2), load([{ ...base, file: '../outside.rt' }]), github({ [paths.index()]: 500 })]) {
+    assert.equal(await site.refresh(invalid), false);
+    assert.deepEqual(await stored(nativeKey), before);
+  }
+});
+
+test('each source refresh replaces the package links, even when the last part goes away', async () => {
+  const file = 'rattle/tools/contract-guard/goals.rt';
+  const part = (number, line) => ({
+    id: 'small.G-' + number, title: 'Check the guard', priority: null, gate: 'paused',
+    size: 'small', needs: [], scope: ['rattle/tools/contract-guard/**'], kind: 'test',
+    evidence: 'not displayed or executed', package: 'rattle/tools/contract-guard', file,
+    item: 'small_g_' + number, claim: 'claim.small.G-' + number, line,
+  });
+  const refresh = async (at, parts) => {
+    const request = github({ [paths.nativeHead]: at, [paths.index(at)]: JSON.stringify({ version: 1, parts }) });
+    assert.equal(await site.refresh(request), true);
+    assert.equal(request.asked.some(it => it.includes('/contents/rattle/goals')), false);
+    const snapshot = JSON.parse(await text(native + '.json'));
+    assert.equal(snapshot.sha, at);
+    return snapshot.goals;
+  };
+  const first = await refresh(sha, [part('002', 9), part('005', 20)]);
+  assert.deepEqual(first[0].tasks.map(t => t.source), [file + '#L9', file + '#L20']);
+  assert.equal(first[0].status, 'paused');
+  assert.ok((await text(native)).includes('/blob/' + sha + '/' + file + '#L20'));
+
+  await refresh(branch, [part('005', 9)]);
+  const html = await text(native);
+  assert.ok(html.includes('/blob/' + branch + '/' + file + '#L9'));
+  assert.ok(!html.includes(sha));
+  assert.doesNotMatch(html, /G-002|not displayed or executed/);
+  for (const parts of [[], [{ ...part('005', 9), gate: 'excluded' }]]) {
+    assert.deepEqual(await refresh(branch, parts), []);
+    const empty = await text(native);
+    assert.ok(empty.includes('/blob/' + branch + '/ROADMAP.md'));
+    assert.doesNotMatch(empty, /rattle\/goals|unproved list|G-005/);
   }
 });
