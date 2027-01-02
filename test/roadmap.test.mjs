@@ -329,3 +329,37 @@ test('source parts use pinned links, preserve gates and reject an invalid index 
     assert.deepEqual(await stored(nativeKey), before);
   }
 });
+
+test('each source refresh replaces the package links, even when the last part goes away', async () => {
+  const file = 'rattle/tools/contract-guard/goals.rt';
+  const part = (number, line) => ({
+    id: 'small.G-' + number, title: 'Check the guard', priority: null, gate: 'paused',
+    size: 'small', needs: [], scope: ['rattle/tools/contract-guard/**'], kind: 'test',
+    evidence: 'not displayed or executed', package: 'rattle/tools/contract-guard', file,
+    item: 'small_g_' + number, claim: 'claim.small.G-' + number, line,
+  });
+  const refresh = async (at, parts) => {
+    const request = github({ [paths.nativeHead]: at, [paths.index(at)]: JSON.stringify({ version: 1, parts }) });
+    assert.equal(await site.refresh(request), true);
+    assert.equal(request.asked.some(it => it.includes('/contents/rattle/goals')), false);
+    const snapshot = JSON.parse(await text(native + '.json'));
+    assert.equal(snapshot.sha, at);
+    return snapshot.goals;
+  };
+  const first = await refresh(sha, [part('002', 9), part('005', 20)]);
+  assert.deepEqual(first[0].tasks.map(t => t.source), [file + '#L9', file + '#L20']);
+  assert.equal(first[0].status, 'paused');
+  assert.ok((await text(native)).includes('/blob/' + sha + '/' + file + '#L20'));
+
+  await refresh(branch, [part('005', 9)]);
+  const html = await text(native);
+  assert.ok(html.includes('/blob/' + branch + '/' + file + '#L9'));
+  assert.ok(!html.includes(sha));
+  assert.doesNotMatch(html, /G-002|not displayed or executed/);
+  for (const parts of [[], [{ ...part('005', 9), gate: 'excluded' }]]) {
+    assert.deepEqual(await refresh(branch, parts), []);
+    const empty = await text(native);
+    assert.ok(empty.includes('/blob/' + branch + '/ROADMAP.md'));
+    assert.doesNotMatch(empty, /rattle\/goals|unproved list|G-005/);
+  }
+});

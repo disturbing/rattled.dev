@@ -86,4 +86,8 @@ completion percentage. Goals sort by directory name.
 The versioned public object has `version` (1), `repo`, `format`, `ref` (`HEAD`
 or a configured preview branch), `sha`, `indexedAt` (UTC ISO 8601) and `goals`.
 Every goal has `id`, `title`, `status` and `tasks`. Fields `group` and `stage` are optional. Each task has `title` and
-a boolean `done`. See [the current snapshot](https://roadmap.rattled.dev/disturbing/Rattled.json).
+a boolean `done`. A snapshot from a generated roadmap also has
+`sourceIndex: true`, even when there are no visible parts. Its tasks include
+`source`, the package file and line relative to the indexed commit, for example
+`rattle/compiler/backend/windows/goals.rt#L8`.
+See [the current snapshot](https://roadmap.rattled.dev/disturbing/Rattled.json).

@@ -29,10 +29,11 @@ at $5 per account per month. No upgrade is required for this setup.
 
 The first constraint for polling is often subrequests. An ordinary Markdown
 project takes a commit lookup, a raw file fetch, a release lookup and a KV write.
-A preview fallback adds two fetches. Rattle uses one commit lookup, one directory
-listing, one raw fetch per goal, a release lookup and one KV write. At six native
-goals and one Markdown project, that's 14 subrequests per tick, or 16 with the
-preview fallback. Release summaries share the existing KV value and add no
+A preview fallback adds two fetches. Rattle uses one commit lookup, one
+`roadmap.json` fetch, a release lookup and one KV write. The two projects take
+eight subrequests per tick, or ten with the preview fallback. When the Rattle
+index returns HTTP 404, the legacy reader adds a directory listing and one
+raw fetch per goal crate. Release summaries share the existing KV value and add no
 reads or writes. Even 13 ordinary Markdown projects
 would exceed 50 in one invocation. Stay below the cap and monitor CPU and failures.
 CPU is close to its limit too. In local workerd on a busy Mac, a refresh of the two projects took about 24 ms
